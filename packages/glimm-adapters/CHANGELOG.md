@@ -4,6 +4,26 @@ All notable changes to `glimm-adapters` are documented here. Releases are cut
 with `scripts/publish.mjs`, which owns the version bump, this changelog file and
 the `release-*` tag.
 
+## 1.2.0 (2026-12-21) · Masked View Transition reveals and glimm 0.5.0
+
+### Added
+
+- Masked View Transition sweeps for the Astro, Svelte, Vue and vanilla adapters. The band clips the outgoing page and reveals the incoming page underneath it. Browsers without View Transitions, and callers that set `mode: "covered"`, use the opaque cover, hold and reveal path.
+- `shaderFactory`, `origin` and `direction: "origin"` support across the adapters and the covered curtain.
+- Re-exports from glimm 0.5.0, including `brandPalette`, `parseColor`, `travelVector`, `travelFrame`, `PaletteInput` and `ColorString`. The React and TanStack entries also export `GlimmScope`, `supportsHtmlInCanvas` and `usePageEffect`.
+
+### Changed
+
+- The default palette is now `spectrum`. Custom palettes accept brand CSS colors, color lists and `var(--brand)` values, which are resolved on each sweep.
+- A slow commit releases the opaque curtain after 200ms so the old page stays live. The band sweeps the new view once it arrives.
+
+### Fixed
+
+- Stop the outgoing snapshot from rewinding to the start when a masked sweep resets progress at the end.
+- Stop Astro's `astro:after-swap` handler from re-adding transition styles during the late fallback, and release the session when `navigate` finishes without starting a View Transition.
+- Start the 8 second commit deadline with the cover hold so slow routes get the full budget.
+- Keep the temporary curtain above the canvas when `runVanillaSweep` runs without a curtain.
+
 ## 1.1.0 (2026-10-25) · TanStack links respect the deployed basepath
 
 ### Fixed
