@@ -1,8 +1,9 @@
 // Framework-agnostic core entry.
 //
-// Re-exports the vanilla WebGL engine (shader factories, playSweep,
-// palettes, easings — zero React/Next imports) alongside the vanilla
-// delegated-click interceptor that previously lived in `glimm/next`.
+// Re-exports the vanilla WebGL engine from glimm 0.5.0 (shader factories,
+// playSweep, palettes, easings, brand-colour parsing, travel geometry —
+// zero React/Next imports) alongside the vanilla delegated-click interceptor
+// that previously lived in `glimm/next`.
 
 export {
   createShader,
@@ -11,6 +12,10 @@ export {
   playSweep,
   PALETTES,
   resolvePalette,
+  brandPalette,
+  parseColor,
+  travelVector,
+  travelFrame,
   accentPair,
   accentChain,
   shuffleAccentPalette,
@@ -27,6 +32,8 @@ export {
 export type {
   Palette,
   PaletteName,
+  PaletteInput,
+  ColorString,
   AccentName,
   Direction,
   Easing,

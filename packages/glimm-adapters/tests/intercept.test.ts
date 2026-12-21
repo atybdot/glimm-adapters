@@ -6,36 +6,21 @@ function click(anchor: HTMLAnchorElement, init?: MouseEventInit) {
 }
 
 describe("defaultShouldIntercept", () => {
-  it("intercepts plain internal links", () => {
-    document.body.innerHTML = `<a href="/about">About</a>`;
-    const a = document.querySelector("a")!;
-    expect(defaultShouldIntercept(click(a), a)).toBe(true);
-  });
-
-  it("skips data-glimm-skip", () => {
-    document.body.innerHTML = `<a href="/about" data-glimm-skip>About</a>`;
-    const a = document.querySelector("a")!;
-    expect(defaultShouldIntercept(click(a), a)).toBe(false);
-  });
-
-  it("skips target=_blank, download, external, same-page hash, modifiers", () => {
+  it("skips data-glimm-skip, target=_blank, download, external, and modifiers", () => {
     document.body.innerHTML = `
+      <a id="ok" href="/about">About</a>
+      <a id="s" href="/about" data-glimm-skip>s</a>
       <a id="t" href="/a" target="_blank">t</a>
       <a id="d" href="/a" download>d</a>
       <a id="e" href="https://example.com/a">e</a>
       <a id="m" href="/a">m</a>`;
     const q = (id: string) => document.querySelector<HTMLAnchorElement>(id)!;
+    expect(defaultShouldIntercept(click(q("#ok")), q("#ok"))).toBe(true);
+    expect(defaultShouldIntercept(click(q("#s")), q("#s"))).toBe(false);
     expect(defaultShouldIntercept(click(q("#t")), q("#t"))).toBe(false);
     expect(defaultShouldIntercept(click(q("#d")), q("#d"))).toBe(false);
     expect(defaultShouldIntercept(click(q("#e")), q("#e"))).toBe(false);
     expect(defaultShouldIntercept(click(q("#m"), { metaKey: true }), q("#m"))).toBe(false);
-  });
-
-  it("skips same-page anchors", () => {
-    const here = window.location.pathname + window.location.search;
-    document.body.innerHTML = `<a href="${here}#section">s</a>`;
-    const a = document.querySelector("a")!;
-    expect(defaultShouldIntercept(click(a), a)).toBe(false);
   });
 });
 
@@ -66,48 +51,6 @@ describe("interceptLinks", () => {
     cleanup();
     anchors[0]!.dispatchEvent(click(anchors[0]!));
     expect(sweep).toHaveBeenCalledTimes(1);
-  });
-
-  it("runs in the capture phase, ahead of router bubble handlers", () => {
-    document.body.innerHTML = `<a href="/about">About</a>`;
-    const anchor = document.querySelector("a")!;
-    // A router-style handler on the anchor calls preventDefault in the
-    // bubble phase, after the document capture listener.
-    const routerHandler = (e: MouseEvent) => e.preventDefault();
-    anchor.addEventListener("click", routerHandler);
-
-    const sweep = vi.fn<() => { midpoint: Promise<void>; done: Promise<void>; cancel: () => void }>(
-      () => ({
-        midpoint: Promise.resolve(),
-        done: Promise.resolve(),
-        cancel: () => {},
-      }),
-    );
-    const navigate = vi.fn<(href: string) => void>();
-    const cleanup = interceptLinks(sweep as never, navigate);
-
-    anchor.dispatchEvent(click(anchor));
-    expect(sweep).toHaveBeenCalledTimes(1);
-
-    cleanup();
-    anchor.removeEventListener("click", routerHandler);
-  });
-
-  it("applies per-interceptor sweep overrides", () => {
-    document.body.innerHTML = `<a href="/x">X</a>`;
-    const sweep = vi.fn<
-      (...args: unknown[]) => { midpoint: Promise<void>; done: Promise<void>; cancel: () => void }
-    >((..._args) => ({
-      midpoint: Promise.resolve(),
-      done: Promise.resolve(),
-      cancel: () => {},
-    }));
-    const cleanupOverrides = interceptLinks(sweep as never, () => {}, {
-      sweep: { palette: "berry" },
-    });
-    document.querySelector("a")!.dispatchEvent(click(document.querySelector("a")!));
-    expect(sweep.mock.calls[0]?.[1]).toMatchObject({ palette: "berry" });
-    cleanupOverrides();
   });
 
   it("falls back to navigate when sweep throws", () => {

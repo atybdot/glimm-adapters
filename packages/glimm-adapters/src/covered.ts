@@ -14,10 +14,14 @@
 //              commit AND two animation frames so the new page has painted,
 //   3. reveal — sweep 0 → 1 again, now over the *new* page (band wipes out).
 //
+// If the commit takes longer than `HOLD_MS` the curtain drops early so the
+// user sees the old page instead of a frozen cover; the reveal then plays as
+// a plain band over the new page once the commit lands.
+//
 // The curtain is a plain absolutely-positioned div painted with the host's
 // background color, so no View Transition API is required.
 
-import { playSweep } from "glimm";
+import { playSweep, travelFrame, travelVector } from "glimm";
 import type { Direction, ShaderController, SweepHandle, SweepOptions } from "glimm";
 
 export type CommitFn = (signal: AbortSignal) => void | Promise<void>;
@@ -25,15 +29,23 @@ export type CommitFn = (signal: AbortSignal) => void | Promise<void>;
 /** Both the covered sweep and the plain fallback use the same budget. */
 export const COMMIT_TIMEOUT_MS = 8000;
 
+/** How long the opaque curtain stays up while waiting for the commit. */
+export const HOLD_MS = 200;
+
 /** Covered sweep handle: SweepHandle plus curtain-preserving interrupt. */
 export type CoveredSweepHandle = SweepHandle & {
   /** Cancel but keep the curtain so the next sweep continues from covered. */
   interrupt: () => void;
 };
 
+export type CurtainRange = {
+  start: number;
+  end: number;
+};
+
 export type Curtain = {
   element: HTMLDivElement;
-  begin: (direction: Direction) => number;
+  begin: (direction: Direction, origin?: [number, number], range?: CurtainRange) => number;
   update: (p: number, phase: "cover" | "reveal") => void;
   hold: () => void;
   hide: () => void;
@@ -79,6 +91,8 @@ export function createCurtain(host: HTMLElement): Curtain {
   } satisfies Partial<CSSStyleDeclaration>);
   host.prepend(element);
   let direction: Direction = "ltr";
+  let origin: [number, number] | undefined;
+  let range: CurtainRange = { start: -0.2, end: 1.2 };
   let progress = 0;
   let phase: "idle" | "cover" | "hold" | "reveal" = "idle";
 
@@ -86,12 +100,18 @@ export function createCurtain(host: HTMLElement): Curtain {
     progress = p;
     phase = nextPhase;
     element.dataset.glimmCurtain = phase;
-    const edge = (-0.2 + 1.4 * p) * 100;
+    const edge = (range.start + (range.end - range.start) * p) * 100;
     const axis =
-      ({ ltr: "right", rtl: "left", ttb: "bottom", btt: "top" } as const)[direction] ?? "right";
+      direction === "origin"
+        ? `${travelFrame(
+            travelVector("origin", origin, host.clientWidth, host.clientHeight),
+            host.clientWidth,
+            host.clientHeight,
+          ).angle.toFixed(2)}deg`
+        : `to ${({ ltr: "right", rtl: "left", ttb: "bottom", btt: "top" } as const)[direction]}`;
     const before = nextPhase === "cover" ? "#000" : "transparent";
     const after = nextPhase === "cover" ? "transparent" : "#000";
-    const mask = `linear-gradient(to ${axis}, ${before} ${edge - 3}%, ${after} ${edge + 3}%)`;
+    const mask = `linear-gradient(${axis}, ${before} ${edge - 3}%, ${after} ${edge + 3}%)`;
     element.style.maskImage = mask;
     (element.style as CSSStyleDeclaration & { webkitMaskImage: string }).webkitMaskImage = mask;
   };
@@ -105,8 +125,13 @@ export function createCurtain(host: HTMLElement): Curtain {
 
   return {
     element,
-    begin(nextDirection: Direction) {
-      const start = phase === "cover" && direction === nextDirection ? progress : 0;
+    begin(nextDirection, nextOrigin, nextRange) {
+      range = nextRange ?? { start: -0.2, end: 1.2 };
+      const same =
+        direction === nextDirection &&
+        (nextDirection !== "origin" || String(origin) === String(nextOrigin));
+      const start = phase === "cover" && same ? progress : 0;
+      origin = nextOrigin;
       const wasCovered = phase === "hold" || phase === "reveal";
       direction = nextDirection;
       element.style.background = surfaceColor(host);
@@ -178,7 +203,8 @@ export function nextPaint(signal?: AbortSignal): Promise<void> {
   });
 }
 
-function waitForWork(work: void | Promise<void>, signal: AbortSignal): Promise<void> {
+/** Resolve after `work`, or as soon as `signal` aborts. */
+export function waitForWork(work: void | Promise<void>, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = () => {
@@ -256,8 +282,8 @@ const hosts = new WeakMap<HTMLCanvasElement, HostRecord>();
  * A host is reused when the canvas is re-hosted. Astro detaches the host on
  * every swap while `transition:persist` keeps the canvas itself; reusing the
  * same host and curtain keeps an in-flight covered sweep attached instead of
- * animating a detached copy. The cleanup re-parents the canvas to wherever
- * it is now, not to the location it had when the host was first created.
+ * animating a detached copy. The cleanup re-parents the canvas to wherever it
+ * is now, not to the location it had when the host was first created.
  */
 export function ensureCurtainHost(canvas: HTMLCanvasElement): {
   host: HTMLDivElement;
@@ -334,7 +360,7 @@ export function ensureCurtainHost(canvas: HTMLCanvasElement): {
 }
 
 /**
- * Cover → hold-until-`commit`-plus-paint → reveal, mirroring upstream.
+ * Cover → hold-until-`commit`-plus-paint → reveal, mirroring upstream 0.5.0.
  * `commit` performs the route change (router.push / Astro navigate).
  * The returned handle resolves `midpoint` only after the new page is
  * committed and painted — that is the "run just after the next page is
@@ -361,8 +387,12 @@ export function playCoveredSweep(
   const split = Number.isFinite(opts.midpoint)
     ? Math.max(0.1, Math.min(0.9, opts.midpoint as number))
     : 0.56;
-  const start = curtain.begin(opts.direction ?? "ltr");
+  if (opts.direction) ctrl.setDirection(opts.direction);
+  if (opts.origin) ctrl.setOrigin?.(opts.origin);
+  if (opts.bandTight !== undefined) ctrl.setBandTight(opts.bandTight);
+  const start = curtain.begin(opts.direction ?? "ltr", opts.origin, ctrl.getTravel?.());
   let locked = false;
+  let late = false;
 
   const cancel = (preserve: boolean) => {
     cancelled = true;
@@ -401,26 +431,32 @@ export function playCoveredSweep(
         await nextPaint(abort.signal);
         if (cancelled) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let holdTimer: ReturnType<typeof setTimeout> | undefined;
         try {
-          await Promise.race([
-            // Wrap the call so a synchronous throw becomes a rejection
-            // that `waitForWork` can surface.
-            waitForWork(
-              Promise.resolve().then(() => commit(abort.signal)),
-              abort.signal,
-            ),
-            new Promise<void>((resolve) => {
-              timer = setTimeout(() => {
-                console.warn("[glimm-adapters] content commit timed out; releasing the curtain");
-                abort.abort();
-                resolve();
-              }, COMMIT_TIMEOUT_MS);
+          const deadline = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+              console.warn("[glimm-adapters] content commit timed out; releasing the curtain");
+              abort.abort();
+              resolve();
+            }, COMMIT_TIMEOUT_MS);
+          });
+          const work = waitForWork(commit(abort.signal), abort.signal);
+          const inTime = await Promise.race([
+            work.then(() => true),
+            new Promise<boolean>((resolve) => {
+              holdTimer = setTimeout(() => resolve(false), HOLD_MS);
             }),
           ]);
+          if (!inTime && !cancelled) {
+            late = true;
+            curtain.hide();
+          }
+          await Promise.race([work, deadline]);
         } catch (error) {
           console.error("[glimm-adapters] content commit failed:", error);
         } finally {
           clearTimeout(timer);
+          clearTimeout(holdTimer);
         }
         if (!cancelled) await nextPaint(abort.signal);
         resolveMidpoint();
@@ -436,12 +472,9 @@ export function playCoveredSweep(
         // After the midpoint, glimm resets progress to 0 before resolving
         // `done`. Painting that reset into the curtain would flip it from
         // idle back to reveal for a frame. Keep the shader in sync, leave the
-        // curtain hidden.
-        if (revealed) {
-          ctrl.setProgress(p);
-          return;
-        }
-        curtain.update(p, "reveal");
+        // curtain hidden. When the commit was late the curtain was already
+        // dropped, so the reveal is a plain band over the new page.
+        if (!revealed && !late) curtain.update(p, "reveal");
         ctrl.setProgress(p);
       },
     };

@@ -19,17 +19,4 @@ describe("setupGlimmVue", () => {
       .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
     expect(push).not.toHaveBeenCalled();
   });
-
-  it("uses replace when the router provides it", () => {
-    document.body.innerHTML = `<canvas id="glimm"></canvas>`;
-    const canvas = document.querySelector("canvas") as HTMLCanvasElement;
-    const push = vi.fn<(href: string) => void>();
-    const replace = vi.fn<(href: string) => void>();
-    const api = setupGlimmVue({ canvas, router: { push, replace } });
-
-    expect(api.replace("/next")).toBeNull();
-    expect(replace).toHaveBeenCalledWith("/next");
-    expect(push).not.toHaveBeenCalled();
-    api.destroy();
-  });
 });

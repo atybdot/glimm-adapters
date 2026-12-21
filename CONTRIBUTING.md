@@ -20,6 +20,8 @@ packages/glimm-adapters/
     index.ts       glimm core re-export, interceptLinks, playCoveredSweep, createCurtain
     intercept.ts   delegated click interceptor (internal)
     covered.ts     cover, hold, reveal sweep and curtain (internal)
+    masked.ts      View Transitions content masking reveal (internal)
+    astro-masked.ts Astro ClientRouter View Transition bridge (internal)
     vanilla.ts     shared runner plus setupGlimmVanilla
     setup-key.ts   per-canvas instance dedupe (internal)
     react.tsx      GlimmProvider re-export, useInterceptLinks
