@@ -108,6 +108,12 @@ function maskStyle(): HTMLStyleElement | undefined {
   );
 }
 
+function rootStyle(): HTMLStyleElement | undefined {
+  return [...document.head.querySelectorAll("style")].find((style) =>
+    style.textContent?.includes("::view-transition-old(root)"),
+  );
+}
+
 describe("setupGlimmAstro navigation timing", () => {
   let frames: ReturnType<typeof stubFrames>;
   let restoreViewTransition: (() => void) | null;
@@ -123,6 +129,24 @@ describe("setupGlimmAstro navigation timing", () => {
     restoreViewTransition?.();
     restoreViewTransition = null;
     frames.mockRestore();
+  });
+
+  it("cancels Astro's default root crossfade and restores the rule after a head swap", () => {
+    const { canvas } = mountPages();
+    const api = setupGlimmAstro({ canvas });
+    const style = rootStyle();
+    expect(style).toBeDefined();
+    expect(style?.textContent).toContain("::view-transition-new(root)");
+    expect(style?.textContent).toContain("animation: none");
+    expect(style?.textContent).toContain("mix-blend-mode: normal");
+
+    // Astro replaces every <head> child during its swap.
+    style?.remove();
+    document.dispatchEvent(new Event("astro:after-swap"));
+    expect(rootStyle()).toBe(style);
+
+    api.destroy();
+    expect(rootStyle()).toBeUndefined();
   });
 
   it("runs the masked sweep over Astro's own View Transition", async () => {

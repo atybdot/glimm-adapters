@@ -617,15 +617,6 @@
   pointer-events: none;
 }
 
-/* The adapter owns the transition. Astro's default root crossfade would run
-   underneath it and hide the first half of the sweep, so cancel it even if a
-   page forgets `transition:animate="none"`. */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
 /* The 404 / 500 status number, in the wordmark's band colours. Unlayered for
    the same reason as the wordmark: a `text-*` utility would paint it solid. */
 @supports (background-clip: text) or (-webkit-background-clip: text) {
