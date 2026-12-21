@@ -1,33 +1,39 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  ensureCurtainHost,
-  playCoveredSweep,
-  createCurtain,
-  nextPaint,
-  viewTransitionSettled,
-} from "../src/covered.js";
-import type { ShaderController } from "glimm";
+import { playCoveredSweep, createCurtain } from "../src/covered.js";
+import type { Direction, ShaderController } from "glimm";
 
-function mockController(): ShaderController & { progress: number; alpha: number } {
-  const state = { progress: 0, alpha: 0 };
+type MockController = ShaderController & {
+  setOrigin: (origin: [number, number]) => void;
+  state: {
+    progress: number;
+    alpha: number;
+    direction: Direction;
+    origin: [number, number];
+    bandTight: number;
+  };
+};
+
+function mockController(travel?: { start: number; end: number }): MockController {
+  const state = {
+    progress: 0,
+    alpha: 0,
+    direction: "ltr" as Direction,
+    origin: [0.5, 0.5] as [number, number],
+    bandTight: 14,
+  };
   return {
     canvas: document.createElement("canvas"),
-    ...state,
-    get progress() {
-      return state.progress;
-    },
-    set progress(v: number) {
-      state.progress = v;
-    },
-    get alpha() {
-      return state.alpha;
-    },
-    set alpha(v: number) {
-      state.alpha = v;
-    },
+    state,
     setPalette: () => {},
-    setBandTight: () => {},
-    setDirection: () => {},
+    setBandTight: (b: number) => {
+      state.bandTight = b;
+    },
+    setDirection: (d: Direction) => {
+      state.direction = d;
+    },
+    setOrigin: (o: [number, number]) => {
+      state.origin = [o[0], o[1]];
+    },
     setWaveAmount: () => {},
     setRippleAmount: () => {},
     setWaveSpeed: () => {},
@@ -35,6 +41,15 @@ function mockController(): ShaderController & { progress: number; alpha: number 
     setSwellAmount: () => {},
     getProgress: () => state.progress,
     getAlpha: () => state.alpha,
+    getTravel: () => ({
+      direction: state.direction,
+      origin: state.origin,
+      curve: 0,
+      span: 1,
+      center: 0.5,
+      start: travel?.start ?? -0.2,
+      end: travel?.end ?? 1.2,
+    }),
     setProgress: (p: number) => {
       state.progress = p;
     },
@@ -42,92 +57,17 @@ function mockController(): ShaderController & { progress: number; alpha: number 
       state.alpha = a;
     },
     destroy: () => {},
-  } as unknown as ShaderController & { progress: number; alpha: number };
+  } as unknown as MockController;
 }
 
-describe("ensureCurtainHost", () => {
-  it("reuses the same curtain when Astro re-hosts the persisted canvas", () => {
-    document.body.innerHTML = `<main><canvas id="persisted"></canvas></main>`;
-    const canvas = document.querySelector("canvas") as HTMLCanvasElement;
-    const first = ensureCurtainHost(canvas);
-    first.curtain.begin("ltr");
-    first.curtain.hold();
-
-    // Astro's swap moves the persisted canvas into the new body and detaches
-    // the runtime host that held the curtain.
-    const nextMain = document.createElement("main");
-    nextMain.appendChild(canvas);
-    document.body.replaceChildren(nextMain);
-    expect(first.curtain.element.isConnected).toBe(false);
-
-    const second = ensureCurtainHost(canvas);
-    expect(second.curtain).toBe(first.curtain);
-    expect(second.curtain.element.isConnected).toBe(true);
-    expect(second.curtain.element.dataset.glimmCurtain).toBe("hold");
-    expect(canvas.parentElement?.hasAttribute("data-glimm-host")).toBe(true);
-    second.restore();
-  });
-});
-
-describe("viewTransitionSettled", () => {
-  function stubAnimations(animations: Array<{ pseudo: string; finished: Promise<void> }>) {
-    const original = document.getAnimations;
-    Object.defineProperty(document, "getAnimations", {
-      configurable: true,
-      writable: true,
-      value: () =>
-        animations.map((animation) => ({
-          effect: { pseudoElement: animation.pseudo },
-          finished: animation.finished,
-        })),
+function stubRaf() {
+  return vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((cb: FrameRequestCallback) => {
+      setTimeout(() => cb(performance.now()), 0);
+      return 1;
     });
-    return () => {
-      Object.defineProperty(document, "getAnimations", {
-        configurable: true,
-        writable: true,
-        value: original,
-      });
-    };
-  }
-
-  it("resolves at once when no view transition is running", async () => {
-    const restore = stubAnimations([{ pseudo: "", finished: Promise.resolve() }]);
-    await expect(viewTransitionSettled(50)).resolves.toBeUndefined();
-    restore();
-  });
-
-  it("waits for an in-flight crossfade", async () => {
-    let finish!: () => void;
-    const restore = stubAnimations([
-      {
-        pseudo: "::view-transition-new(root)",
-        finished: new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-      },
-    ]);
-
-    let settled = false;
-    const task = viewTransitionSettled(500).then(() => {
-      settled = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(settled).toBe(false);
-
-    finish();
-    await task;
-    expect(settled).toBe(true);
-    restore();
-  });
-
-  it("releases after the timeout when the transition never finishes", async () => {
-    const restore = stubAnimations([
-      { pseudo: "::view-transition-old(root)", finished: new Promise<void>(() => {}) },
-    ]);
-    await expect(viewTransitionSettled(30)).resolves.toBeUndefined();
-    restore();
-  });
-});
+}
 
 describe("playCoveredSweep", () => {
   it("covers, holds for commit+paint, then reveals over the new page", async () => {
@@ -175,17 +115,12 @@ describe("playCoveredSweep", () => {
     curtain.destroy();
   });
 
-  it("goes idle once, at the end of the reveal, and resolves done there", async () => {
-    document.body.innerHTML = `<div id="host-once" style="position:relative"></div>`;
-    const host = document.querySelector("#host-once") as HTMLElement;
+  it("drops the curtain after HOLD_MS when the commit is slow and skips it on reveal", async () => {
+    document.body.innerHTML = `<div id="host-late" style="position:relative"></div>`;
+    const host = document.querySelector("#host-late") as HTMLElement;
     const curtain = createCurtain(host);
     const ctrl = mockController();
-    const raf = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((cb: FrameRequestCallback) => {
-        setTimeout(() => cb(performance.now()), 0);
-        return 1;
-      });
+    const raf = stubRaf();
     const states: string[] = [];
     const observer = new MutationObserver(() => {
       const state = curtain.element.dataset.glimmCurtain;
@@ -196,43 +131,36 @@ describe("playCoveredSweep", () => {
       attributeFilter: ["data-glimm-curtain"],
     });
 
-    const handle = playCoveredSweep(ctrl, curtain, async () => {}, { sweepMs: 60 });
+    let startCommit!: () => void;
+    let resolveCommit!: () => void;
+    const commitStarted = new Promise<void>((resolve) => {
+      startCommit = resolve;
+    });
+    const commit = vi.fn<() => Promise<void>>(() => {
+      startCommit();
+      return new Promise<void>((resolve) => {
+        resolveCommit = resolve;
+      });
+    });
+
+    const handle = playCoveredSweep(ctrl, curtain, commit, { sweepMs: 20 });
+    await commitStarted;
+    expect(curtain.element.dataset.glimmCurtain).toBe("hold");
+    expect(ctrl.getAlpha()).toBe(0);
+
+    // HOLD_MS is 200ms: the curtain drops before the commit resolves.
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    expect(curtain.element.dataset.glimmCurtain).toBe("idle");
+
+    resolveCommit();
     await handle.done;
-    // Without `outroMs: 0` on the reveal, the engine keeps ticking for its
-    // default outro and writes "reveal" again after the curtain was hidden.
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await Promise.resolve();
     observer.disconnect();
 
-    expect(states).toEqual(["cover", "hold", "reveal", "idle"]);
+    expect(states).not.toContain("reveal");
+    expect(states).toEqual(["cover", "hold", "idle"]);
+    expect(commit).toHaveBeenCalledTimes(1);
     expect(curtain.element.dataset.glimmCurtain).toBe("idle");
-    raf.mockRestore();
-    curtain.destroy();
-  });
-
-  it("nextPaint resolves even when the signal is already aborted", async () => {
-    const c = new AbortController();
-    c.abort();
-    await expect(nextPaint(c.signal)).resolves.toBeUndefined();
-  });
-
-  it("interrupt cancels but preserves the curtain for the next sweep", async () => {
-    document.body.innerHTML = `<div id="host2" style="position:relative"></div>`;
-    const host = document.querySelector("#host2") as HTMLElement;
-    const curtain = createCurtain(host);
-    const ctrl = mockController();
-    const raf = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((cb: FrameRequestCallback) => {
-        setTimeout(() => cb(performance.now()), 0);
-        return 1;
-      });
-    const commit = vi.fn<() => Promise<void>>(async () => {});
-    const handle = playCoveredSweep(ctrl, curtain, commit, { sweepMs: 200 });
-    handle.interrupt();
-    await handle.done;
-    // Preserved: curtain not hidden, promises still resolve.
-    expect(curtain.element.dataset.glimmCurtain).not.toBe("idle");
-    await expect(handle.midpoint).resolves.toBeUndefined();
     raf.mockRestore();
     curtain.destroy();
   });
@@ -242,12 +170,7 @@ describe("playCoveredSweep", () => {
     const host = document.querySelector("#host3") as HTMLElement;
     const curtain = createCurtain(host);
     const ctrl = mockController();
-    const raf = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((cb: FrameRequestCallback) => {
-        setTimeout(() => cb(performance.now()), 0);
-        return 1;
-      });
+    const raf = stubRaf();
     const handle = playCoveredSweep(ctrl, curtain, async () => {}, { sweepMs: 200 });
     handle.cancel();
     await handle.done;

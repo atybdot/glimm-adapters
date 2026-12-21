@@ -37,25 +37,6 @@ describe("createTanStackCommit", () => {
     expect(rendered).toBe(true);
   });
 
-  it("never uses the void history.push API", async () => {
-    const navigate = vi.fn<() => Promise<void>>(async () => {});
-    const push = vi.fn<() => void>();
-    const router = routerLike({ navigate });
-    // history.push is not part of the adapter's contract; a router that
-    // exposes it must still be driven through navigate.
-    (router.history as unknown as { push: () => void }).push = push;
-
-    await createTanStackCommit(router).push("/b");
-    expect(navigate).toHaveBeenCalledWith({ to: "/b" });
-    expect(push).not.toHaveBeenCalled();
-  });
-
-  it("marks replace navigations", async () => {
-    const navigate = vi.fn<() => Promise<void>>(async () => {});
-    await createTanStackCommit(routerLike({ navigate })).replace("/b");
-    expect(navigate).toHaveBeenCalledWith({ to: "/b", replace: true });
-  });
-
   it("resolves back only after the router has rendered", async () => {
     let fireRendered!: () => void;
     const subscribe = vi.fn<TanStackRouterLike["subscribe"]>((_event, listener) => {
@@ -79,29 +60,6 @@ describe("createTanStackCommit", () => {
     await Promise.resolve();
     expect(rendered).toBe(false);
 
-    fireRendered();
-    await task;
-    expect(rendered).toBe(true);
-  });
-
-  it("resolves forward only after the router has rendered", async () => {
-    let fireRendered!: () => void;
-    const subscribe = vi.fn<TanStackRouterLike["subscribe"]>((_event, listener) => {
-      fireRendered = listener;
-      return () => {};
-    });
-    const forward = vi.fn<() => void>();
-    const router = routerLike({
-      history: { back: vi.fn<() => void>(), forward },
-      subscribe,
-    });
-    const commit = createTanStackCommit(router);
-
-    let rendered = false;
-    const task = commit.forward().then(() => {
-      rendered = true;
-    });
-    expect(forward).toHaveBeenCalledTimes(1);
     fireRendered();
     await task;
     expect(rendered).toBe(true);

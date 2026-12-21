@@ -5,12 +5,12 @@ is the transition.
 
 | App        | Adapter                   | Port | Sweep                             |
 | ---------- | ------------------------- | ---- | --------------------------------- |
-| `vanilla`  | `glimm-adapters/vanilla`  | 4601 | reveal (one pass)                 |
+| `vanilla`  | `glimm-adapters/vanilla`  | 4601 | reveal (masked where supported)   |
 | `react`    | `glimm-adapters/react`    | 4602 | provider (masked where supported) |
-| `vue`      | `glimm-adapters/vue`      | 4603 | reveal (one pass)                 |
-| `svelte`   | `glimm-adapters/svelte`   | 4604 | reveal (one pass)                 |
+| `vue`      | `glimm-adapters/vue`      | 4603 | reveal (masked where supported)   |
+| `svelte`   | `glimm-adapters/svelte`   | 4604 | reveal (masked where supported)   |
 | `tanstack` | `glimm-adapters/tanstack` | 4605 | provider (masked where supported) |
-| `astro`    | `glimm-adapters/astro`    | 4606 | reveal (one pass)                 |
+| `astro`    | `glimm-adapters/astro`    | 4606 | reveal (masked where supported)   |
 
 ## Run everything
 
@@ -46,9 +46,11 @@ Builds use `/example/<framework>/` as their base, matching the docs site. Previe
   layout should not jump.
 - Watch the canvas across the swap. Only the page should change; the canvas must survive.
 - Use the browser back/forward buttons. They should land on the right page without a stuck curtain.
-- Compare the adapter apps with React and TanStack. The DOM adapters commit at the sweep's midpoint
-  and finish in one pass. Pass `mode: "covered"` in one of them if you want to compare the older
-  cover → hold → reveal path.
+- Compare the adapter apps with React and TanStack. The DOM adapters use the same masked reveal
+  where View Transitions are available: the outgoing view is clipped at the moving band front and
+  the incoming view is revealed behind it. Where View Transitions are unavailable, or with
+  `mode: "covered"`, they use cover → hold → reveal; a slow commit releases the cover after 200ms so
+  the old page stays live.
 - Open DevTools and look for duplicate canvases or a growing number of click listeners after a few
   navigations.
 
@@ -70,7 +72,8 @@ Builds use `/example/<framework>/` as their base, matching the docs site. Previe
   sweep. The other apps pass a DOM canvas to their adapter.
 
 - The vanilla and Svelte apps use a tiny `history.pushState` router so the demo stays dependency
-  free. Their navigate callbacks only commit the route; the adapter waits for the new view to paint
-  before the band leaves.
+  free. Their navigate callbacks only commit the route. The adapter runs the commit during the
+  View Transition snapshot where supported, or at the curtain hold on the opaque fallback, and
+  waits for the new view before the band leaves.
 
 - If you change a port, update the app's `vite.config.ts` (or `astro.config.mjs`) and the table above.

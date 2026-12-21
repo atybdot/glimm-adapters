@@ -10,18 +10,36 @@ import type { SweepHandle, SweepOptions } from "glimm/react";
 import { defaultShouldIntercept, interceptLinks } from "./intercept.js";
 import type { InterceptLinksOptions } from "./intercept.js";
 
-export { GlimmProvider, useGlimm } from "glimm/react";
-export { PALETTES, EASINGS } from "glimm/react";
+export {
+  GlimmProvider,
+  GlimmScope,
+  useGlimm,
+  brandPalette,
+  supportsHtmlInCanvas,
+  usePageEffect,
+  getPageEffect,
+  setPageEffect,
+  PALETTES,
+  EASINGS,
+} from "glimm/react";
 export type {
-  Palette,
-  PaletteName,
   Direction,
   EasingName,
   GlimmDefaults,
+  GlimmScopeHandle,
+  GlimmScopeProps,
+  Palette,
+  PaletteInput,
+  PaletteName,
+  ScopePlayHandle,
+  ScopePlayOptions,
   SweepFn,
   SweepHandle,
   SweepOptions,
 } from "glimm/react";
+// `glimm/react` uses `ColorString` in its public prop types but does not
+// re-export the alias itself; surface it here for adapter consumers.
+export type { ColorString } from "glimm";
 
 /**
  * `interceptLinks` reports `url.pathname + search + hash`, which includes the

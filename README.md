@@ -16,14 +16,14 @@ npm install glimm-adapters
 
 glimm comes with it. Don't install it separately. Then install the peer your app already uses, if you haven't. The package is ESM-only, and each router has its own import path.
 
-| Router                 | Import                    | Main exports                                              |
-| ---------------------- | ------------------------- | --------------------------------------------------------- |
-| TanStack Router        | `glimm-adapters/tanstack` | `TransitionLink`, `useTransitionRouter`, `InterceptLinks` |
-| Any other React router | `glimm-adapters/react`    | `GlimmProvider`, `useInterceptLinks`                      |
-| SvelteKit              | `glimm-adapters/svelte`   | `setupGlimm`                                              |
-| Vue Router, Nuxt       | `glimm-adapters/vue`      | `setupGlimmVue`                                           |
-| Astro                  | `glimm-adapters/astro`    | `setupGlimmAstro`                                         |
-| No router, vanilla JS  | `glimm-adapters/vanilla`  | `setupGlimmVanilla`                                       |
+| Router                 | Import                    | Main exports                                                                                                                      |
+| ---------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| TanStack Router        | `glimm-adapters/tanstack` | `GlimmProvider`, `TransitionLink`, `useTransitionRouter`, `InterceptLinks`, `GlimmScope`, `supportsHtmlInCanvas`, `usePageEffect` |
+| Any other React router | `glimm-adapters/react`    | `GlimmProvider`, `useInterceptLinks`, `GlimmScope`, `supportsHtmlInCanvas`, `usePageEffect`                                       |
+| SvelteKit              | `glimm-adapters/svelte`   | `setupGlimm`                                                                                                                      |
+| Vue Router, Nuxt       | `glimm-adapters/vue`      | `setupGlimmVue`                                                                                                                   |
+| Astro                  | `glimm-adapters/astro`    | `setupGlimmAstro`                                                                                                                 |
+| No router, vanilla JS  | `glimm-adapters/vanilla`  | `setupGlimmVanilla`                                                                                                               |
 
 ## Use
 
@@ -74,6 +74,8 @@ function AutoLinks() {
 
 Render `AutoLinks` inside `GlimmProvider`, which must sit inside your router.
 
+The React and TanStack entries also re-export `GlimmScope` for a sweep over one box, `supportsHtmlInCanvas`, and `usePageEffect`. `GlimmScope` accepts `origin` and `direction: "origin"`, uses its own `origin` or the `at` passed to `play()`, and applies changed `direction`, `curve`, `span`, `bandTight`, `brightness` and `swellAmount` props on the next play. The shader controller also adds `setCurve()`, `setSpan()`, `setCenter()` and `setFeather()`. `usePageEffect` returns a switch that turns the HTML-in-Canvas page effect off and remembers it on the device.
+
 ### SvelteKit
 
 Pass `goto` yourself. The package never imports `$app/navigation`.
@@ -94,7 +96,7 @@ Pass `goto` yourself. The package never imports `$app/navigation`.
 <canvas bind:this={canvas} />
 ```
 
-`setupGlimm` returns `{ navigate, destroy, controller }`. Call `navigate(href, overrides)` for a programmatic sweep. It runs one sweep by default; pass `mode: "covered"` for a route that can be slow.
+`setupGlimm` returns `{ navigate, destroy, controller }`. Call `navigate(href, overrides)` for a programmatic sweep. By default it uses content masking where View Transitions are available, with the opaque cover, hold and reveal path as the fallback. Pass `mode: "covered"` to force the opaque path for a route that can be slow.
 
 ### Vue and Nuxt
 
@@ -105,11 +107,11 @@ const glimm = setupGlimmVue({ canvas: canvasEl.value!, router });
 onUnmounted(() => glimm.destroy());
 ```
 
-The router only needs `push`, and optionally `replace` and `back`, so vue-router and Nuxt's router both fit. The return value has `push`, `replace`, `destroy` and `controller`. It runs one sweep by default; pass `mode: "covered"` for a route that can be slow.
+The router only needs `push`, and optionally `replace` and `back`, so vue-router and Nuxt's router both fit. The return value has `push`, `replace`, `destroy` and `controller`. By default it uses content masking where View Transitions are available, with the opaque cover, hold and reveal path as the fallback. Pass `mode: "covered"` to force the opaque path for a route that can be slow.
 
 ### Astro
 
-Astro needs View Transitions, so add `<ClientRouter />` to your layout. Put `transition:persist` on the canvas so the WebGL context survives page swaps, and cancel Astro's own crossfade with `transition:animate="none"`; otherwise the browser animation runs under the reveal and hides the first half of the sweep.
+Astro needs View Transitions, so add `<ClientRouter />` to your layout. Put `transition:persist` on the canvas so the WebGL context survives page swaps. The masked reveal installs its own `::view-transition-*` rules during a swap; `transition:animate="none"` keeps Astro's crossfade out of the way on the opaque fallback too.
 
 ```astro
 ---
@@ -131,20 +133,20 @@ import { ClientRouter } from "astro:transitions";
 
 Calling `setupGlimmAstro` again is safe. The adapter reuses the existing instance and re-hosts the canvas after a swap, so you don't need to guard the call yourself. If you leave out `navigate`, it covers the screen, starts the location change from the hold, and stays covered until the browser unloads.
 
-`mode` decides how much of the navigation the band covers:
+`mode` decides how the navigation is revealed:
 
-- `"reveal"` (default) runs one sweep. The band starts over the old page, the route commits at the midpoint, and the new page is painted by the time the band leaves. No curtain, no second pass.
-- `"covered"` runs cover → hold → reveal. The curtain hides the screen while the route commits, then the band sweeps the new page in. Use it when the route can be slow enough that the old page would otherwise sit under a finished sweep.
+- `"reveal"` (default) uses content masking where View Transitions are available. The browser snapshots the outgoing view and clips it at the moving band front (`::view-transition-old(root)`), while the incoming page is revealed behind the band. The band does not freeze at a midpoint. A route that takes longer than 200ms to commit lets the snapshot go, so the old page stays live and the band sweeps once the new view is on screen. The wait times out after 8 seconds. Where View Transitions are unavailable, this mode falls back to opaque cover, hold, then reveal.
+- `"covered"` forces the opaque path: cover, hold, reveal. The curtain hides the screen while the route commits, then the band sweeps the new page in. A slow route releases the curtain after 200ms so the old page stays live, and the band sweeps the new view when it arrives. Use it when the route can be slow enough that the old page would otherwise sit under a finished sweep.
 
-A multi-page navigation without `navigate` always uses the covered path, since there is no new document to reveal in the same sweep.
+A multi-page navigation without `navigate` always uses the covered path, since there is no new document to reveal in the same sweep. During a sweep, a press, scroll or key ends the snapshot or curtain early and the press reaches what was under the pointer.
 
-If you leave the native animation on, the adapter waits for the `::view-transition-*` animations to finish before revealing. The sweep is late rather than invisible, but turning the animation off is still the right setup.
+On the masked path the adapter drives Astro's View Transition directly: it disables the old and new crossfades, clips the outgoing snapshot at the band front, and keeps the WebGL canvas above both. On the opaque fallback, if you leave a native `::view-transition-*` animation running, the adapter waits for it to finish before revealing.
 
-`setupGlimmAstro` also returns `sweep(commit, options)`. Use it to run a sweep around a theme change, a filter update, or any other DOM change. In reveal mode the commit runs inside the single sweep; in covered mode it runs at the hold, so the reveal plays over the changed page.
+`setupGlimmAstro` also returns `sweep(commit, options)`. Use it to run a sweep around a theme change, a filter update, or any other DOM change. In masked reveal mode the commit runs inside the browser transition; where the opaque path is used it runs at the hold, so the reveal plays over the changed page.
 
 ### Vanilla JS
 
-`setupGlimmVanilla` is the framework-free entry. Pass your router's navigation function. The adapter commits at the sweep's midpoint and waits for the new view to paint before the band leaves.
+`setupGlimmVanilla` is the framework-free entry. Pass your router's navigation function. By default it uses content masking where View Transitions are available, with the opaque cover, hold and reveal path as the fallback. It waits for the new view to paint before the band leaves.
 
 ```ts
 import { setupGlimmVanilla } from "glimm-adapters/vanilla";
@@ -159,7 +161,7 @@ const glimm = setupGlimmVanilla({
 await glimm.sweep(() => applyTheme("dark")).done;
 ```
 
-Pass `mode: "covered"` when the route can be slow enough that one band crossing is not enough time.
+Pass `mode: "covered"` to force the opaque cover, hold and reveal path when the route can be slow enough that one band crossing is not enough time.
 
 Omit `navigate` for a plain multi-page site: the adapter covers the screen, starts the location change from the hold, and lets the browser unload. The next page loads normally. For a real multi-page reveal without JavaScript, use the native CSS example in `examples/native-css`.
 
@@ -167,19 +169,21 @@ The entry also exports `navigate`, `sweep`, `destroy` and `controller`. Repeated
 
 ## How it works
 
-Each adapter listens for same-origin link clicks and plays a sweep. Vanilla, Svelte, Vue and Astro commit the route inside one pass by default: the band crosses the old page, the router commits at the midpoint, the adapter waits for the new view to paint, and the band finishes over it. No curtain, no second pass. React and TanStack delegate to glimm's provider, which uses the View Transition API when the browser supports it. Those entries add the router wiring, not a second rendering engine.
+Each adapter listens for same-origin link clicks and plays a sweep. React and TanStack delegate to glimm's provider, which uses View Transitions to keep the outgoing view and reveal the incoming one behind the band. Vanilla, Svelte, Vue and Astro default to the same masked reveal: the outgoing page snapshot is clipped at the moving band front (`::view-transition-old(root)`), and the incoming page is revealed behind the band as it moves. The band does not freeze at the midpoint.
 
-`mode: "covered"` is the fallback for slow routes and for multi-page vanilla navigation without `navigate`:
+A commit gets 200ms to finish inside the browser snapshot. A route that takes longer lets the snapshot go, so the outgoing page stays live and interactive while it loads, and the band sweeps once the new view is on screen. The wait times out after 8 seconds. A press, scroll or key during a sweep ends the snapshot early, and the press reaches what was under the pointer.
+
+Where View Transitions are unavailable, reveal mode falls back to opaque cover, hold and reveal. `mode: "covered"` forces that path for slow routes and for multi-page vanilla navigation without `navigate`:
 
 1. **Cover.** The band sweeps across the old page.
-2. **Hold.** A solid curtain, filled with the page's background color, takes over and the WebGL layer goes transparent. The router commits the new route. The adapter waits for the commit and two animation frames, so the new page is painted before anything is revealed.
-3. **Reveal.** The band sweeps across the new page, and the curtain drops at the midpoint.
+2. **Hold.** A solid curtain, filled with the page's background color, takes over and the WebGL layer goes transparent. The router commits the new route. The adapter waits for the commit and two animation frames, so the new page is painted before anything is revealed. A slower commit releases the curtain after 200ms so the old page stays live, and the band sweeps once the new view arrives.
+3. **Reveal.** The band sweeps across the new page, and the curtain drops.
 
-Astro and vanilla also wait for any running `::view-transition-*` animations before the reveal. Astro's `navigate()` resolves when the DOM is updated, not when its crossfade ends, so a naive reveal would play the first half of the sweep underneath the native animation. Waiting makes the adapter correct even when the host forgets to disable it.
+On the opaque path, Astro and vanilla also wait for any running native `::view-transition-*` animations before the reveal. Astro's `navigate()` resolves when the DOM is updated, not when its crossfade ends, so a naive reveal would play the first half of the sweep underneath the native animation. Waiting makes the adapter correct even when the host forgets to disable it.
 
-glimm's own `playSweep` can't cover a slow commit by itself. Its band has fully left the screen by progress 1, so holding there shows the old page, and the fade-out plays over a band that is already gone. The curtain fills that gap. It lives in `covered.ts` and is exported as `playCoveredSweep`.
+glimm's own `playSweep` can't cover a slow commit by itself. Its band has fully left the screen by progress 1, so holding there shows the old page, and the fade-out plays over a band that is already gone. The opaque curtain fills that gap. It lives in `covered.ts` and is exported as `playCoveredSweep`.
 
-In covered mode, if a route takes longer than 8 seconds to commit, the adapter logs a warning and drops the curtain. If the commit throws, it logs the error and drops the curtain. A second click during a sweep interrupts the first.
+If a route still has not committed after 8 seconds, the adapter logs a warning and drops the curtain. If the commit throws, it logs the error and drops the curtain. A second click during a sweep interrupts the first.
 
 ## Links that skip the sweep
 
@@ -204,25 +208,34 @@ To change the rules, pass `shouldIntercept` in the intercept options. It replace
 
 These are glimm options. Set them as provider defaults, or override them for one navigation, as in `sweep={{ palette: "berry", direction: "rtl" }}`. Svelte, Vue and Astro take the same values through `defaults` and per-call options.
 
-| Option       | Default | What it does                                                                                           |
-| ------------ | ------- | ------------------------------------------------------------------------------------------------------ |
-| palette      | prism   | Band colors. `prism`, `berry`, `lagoon`, `citrus`, `azure`, `ember`, or a custom a b c d set           |
-| direction    | ltr     | Sweep side. `ltr`, `rtl`, `ttb`, `btt`                                                                 |
-| easing       | ease    | Band pacing. Ten built-ins including `linear`, `snap`, `back` and `easeOutQuart`, or your own function |
-| sweepMs      | 1100    | Time for the band to cross                                                                             |
-| outroMs      | 220     | Fade time after the crossing                                                                           |
-| midpoint     | 0.56    | Point in the sweep where navigation runs. Clamped to 0.1 to 0.9                                        |
-| peakAlpha    | 1       | Caps band opacity, 0 to 1.5                                                                            |
-| brightness   | 1       | Scales band RGB. Try 0.85 on dark backgrounds                                                          |
-| bandTight    | 14      | Band focus. Lower values give a wider, softer band                                                     |
-| waveAmount   | 0       | Edge wobble, 0 to 2. At 0 the edge is straight                                                         |
-| rippleAmount | 1       | Vertical ripple texture, 0 to 2                                                                        |
-| waveSpeed    | 1       | Shader animation speed, 0 to 3                                                                         |
+| Option       | Default      | What it does                                                                                                                                                                                                                   |
+| ------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| palette      | spectrum     | Band colors. `spectrum`, `prism`, `berry`, `lagoon`, `citrus`, `azure`, `ember`, a custom `{a, b, c, d}` set, or brand CSS colors such as `#0088FF`, a list, or `var(--brand)`                                                 |
+| direction    | ltr          | Sweep side. `ltr`, `rtl`, `ttb`, `btt`, or `origin` to start at `origin` and run through the middle                                                                                                                            |
+| origin       | `[0.5, 0.5]` | Start point for `direction: "origin"`, as fractions of the screen from the top left. `[1, 1]` runs from the bottom right up and left. Accepted by `GlimmProvider`, `playSweep` and `createShader`                              |
+| easing       | ease         | Band pacing. Ten built-ins including `linear`, `snap`, `back` and `easeOutQuart`, or your own function                                                                                                                         |
+| sweepMs      | 1100         | Time for the band to cross                                                                                                                                                                                                     |
+| outroMs      | 220          | Fade time after the crossing                                                                                                                                                                                                   |
+| midpoint     | 0.56         | Progress point where `onMidpoint` fires, clamped to 0.1 to 0.9. In covered mode it splits cover and reveal; masked reveal runs the router commit during snapshot preparation                                                   |
+| peakAlpha    | 1            | Caps band opacity, 0 to 1.5                                                                                                                                                                                                    |
+| brightness   | 1            | Scales band RGB. Try 0.85 on dark backgrounds                                                                                                                                                                                  |
+| bandTight    | 14           | Band focus. Lower values give a wider, softer band                                                                                                                                                                             |
+| swellAmount  | 0.55         | Depth and iridescent swell on top of the flat band, 0 to 1. `0` restores the flat stripe                                                                                                                                       |
+| waveAmount   | 0            | Edge wobble, 0 to 2. At 0 the edge is straight                                                                                                                                                                                 |
+| rippleAmount | 1            | Vertical ripple texture, 0 to 2                                                                                                                                                                                                |
+| waveSpeed    | 1            | Shader animation speed, 0 to 3                                                                                                                                                                                                 |
+| feather      | `auto`       | Fade width in CSS px at the canvas edges. `auto` uses up to 24 px inside containers (15% of the shorter side on small boxes) and turns off for full-screen canvases. `0` disables it. Change it later with `ctrl.setFeather()` |
+
+**Brand colors.** `palette` reads CSS colors, lists and custom properties such as `var(--brand)` on each sweep, so a theme switch shows on the next one. A single color spreads a little either side in hue, and colors darker than the band are lifted to its lightness with hue and saturation kept. `brandPalette` and `parseColor` are exported from `glimm-adapters` for building a palette directly.
+
+**Curve, span and center.** `curve` (default `0`), `span` (default `1`) and `center` (default `0.5`) are `createShader` options. Set them on `createShader`, or pass a `shaderFactory` that calls `createShader` with them on `GlimmProvider`. `curve` bends the band's ends behind its middle, `span` sets how much of the cross axis it covers, and `center` moves where they center. The shader controller also adds `setCurve()`, `setSpan()`, `setCenter()`, `setFeather()` and `setOrigin()`, and the core exports `travelVector` and `travelFrame`.
+
+**GlimmScope.** The React and TanStack entries re-export `GlimmScope`, `supportsHtmlInCanvas` and `usePageEffect`. `GlimmScope` sweeps one box and moves the content under the band where HTML-in-Canvas is available. Changed `direction`, `curve`, `span`, `bandTight`, `brightness` and `swellAmount` props now reach the band on the next play.
 
 ## Credit
 
 The engine is [glimm](https://glimm.dev) by [Noman Ijaz](https://x.com/nomandsign), MIT.
-glimm-adapters is built against glimm 0.3.1. The adapters here are original.
+glimm-adapters is built against glimm 0.5.0. The adapters here are original.
 
 ## Development
 

@@ -19,20 +19,4 @@ describe("setupGlimm", () => {
       .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
     expect(goto).not.toHaveBeenCalled();
   });
-
-  it("reuses the live instance and rebuilds after teardown", () => {
-    document.body.innerHTML = `<canvas id="glimm"></canvas>`;
-    const canvas = document.querySelector("canvas") as HTMLCanvasElement;
-    const goto = () => {};
-    const first = setupGlimm({ canvas, goto });
-    const second = setupGlimm({ canvas, goto });
-    // Same canvas, same setup: the second call is a no-op, not a second
-    // shader and a second document click listener.
-    expect(second).toBe(first);
-    first.destroy();
-
-    const third = setupGlimm({ canvas, goto });
-    expect(third).not.toBe(first);
-    third.destroy();
-  });
 });

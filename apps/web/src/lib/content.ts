@@ -28,10 +28,14 @@ export const overrideCode = [
 export type Step = { n: string; title: string; note: string };
 
 export const steps: Step[] = [
-  { n: "01", title: "Cover", note: "The band paints over the view you are leaving." },
-  { n: "02", title: "Commit", note: "At the midpoint your router runs the navigation." },
-  { n: "03", title: "Paint", note: "The next view renders underneath the band." },
-  { n: "04", title: "Reveal", note: "Two frames later the band lifts away." },
+  { n: "01", title: "Snapshot", note: "The browser captures the view you are leaving." },
+  { n: "02", title: "Commit", note: "Your router runs the navigation during the snapshot." },
+  { n: "03", title: "Reveal", note: "The band crosses and the next view appears behind it." },
+  {
+    n: "04",
+    title: "Release",
+    note: "The outgoing snapshot is clipped at the band front and dropped.",
+  },
 ];
 
 export const triggers = [
@@ -92,7 +96,7 @@ export const triggers = [
 export const api: [string, string][] = [
   [
     "createShader({ canvas })",
-    "Builds the controller that owns one canvas. Every option is a live setter, so you can retune a sweep while it runs.",
+    "Builds the controller that owns one canvas. Takes palette, direction, origin, curve, span, center and feather. The controller adds setCurve, setSpan, setCenter, setFeather and setOrigin.",
   ],
   [
     "playSweep(ctrl, opts?)",
@@ -100,12 +104,17 @@ export const api: [string, string][] = [
   ],
   [
     "createCurtain(host)",
-    "The opaque plate that covers the page while the next view paints under it.",
+    "The opaque plate that covers the page when content masking is unavailable or mode is covered.",
   ],
   [
     "playCoveredSweep(ctrl, curtain, commit)",
-    "Covers the page, runs your commit and waits for the next paint, then reveals.",
+    "Covers the page, runs your commit and waits for the next paint, then reveals. Used by mode covered and the opaque fallback.",
   ],
+  [
+    "brandPalette(colors)",
+    "Builds a Palette from brand CSS colors, a list, or var(--brand). Read each sweep.",
+  ],
+  ["parseColor(input)", "Parses a CSS color string into an RGB triplet."],
   [
     "interceptLinks(sweep, navigate)",
     "One click listener on the document. Returns a cleanup for your unmount.",
@@ -139,11 +148,11 @@ export const faqs: { q: string; a: string }[] = [
   },
   {
     q: "Will it fight my router?",
-    a: "No. The adapter catches the click, plays the band and calls your navigate at the midpoint, once the band covers the screen. Your router keeps history, scroll position and state.",
+    a: "No. The adapter runs your navigation during the browser snapshot, or at the curtain hold on the opaque fallback, and reveals the new view behind the moving band. Your router keeps history, scroll position and state.",
   },
   {
     q: "Can I use my own colours?",
-    a: "Yes. A palette is a cosine fit, color(t) = a + b·cos(2π·(c·t + d)). Pass one of the six presets, or four RGB triplets and the band follows your brand.",
+    a: "Yes. Pass a preset name such as spectrum (the default), prism or berry, a custom cosine-fit palette, or brand CSS colors including var(--brand). A single color spreads a little either side in hue, and custom properties are read each sweep. brandPalette and parseColor are exported too.",
   },
   {
     q: "How big is it?",
