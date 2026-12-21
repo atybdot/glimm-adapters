@@ -30,7 +30,7 @@ import Base from "../layouts/Base.astro";
 
 const pageTitle = "glimm-adapters: glimm sweep transitions for any router";
 const pageDescription =
-  "A WebGL band sweeps in while your router loads the next view, then reveals it. Thin adapters for TanStack Router, React, SvelteKit, Vue, Nuxt, Astro and vanilla JS.";
+  "A WebGL band sweeps across the screen and reveals the next view behind it. Thin adapters for TanStack Router, React, SvelteKit, Vue, Nuxt, Astro and vanilla JS.";
 
 /* Shared class strings, so the markup stays readable. */
 const section = "mt-[88px] scroll-mt-6";
@@ -169,9 +169,9 @@ const claudeHref = `https://claude.ai/new?q=${encodeURIComponent(agentPrompt)}`;
           Sweep between pages while the next one loads.
         </h1>
         <p class="mt-5 max-w-[58ch] text-[16.5px] leading-[1.65] text-body">
-          A WebGL band crosses the screen while your router loads the next view, then lifts away.
-          <code>glimm-adapters</code> wires that sweep into the router you already have, so navigation
-          is one continuous move instead of a white flash.
+          A WebGL band crosses the screen while your router loads the next view and reveals it behind
+          the band. <code>glimm-adapters</code> wires that sweep into the router you already have, so
+          navigation is one continuous move instead of a white flash.
         </p>
         <p class={p}>
           The engine is <a class={link} href="https://glimm.dev" target="_blank" rel="noreferrer"
@@ -188,9 +188,12 @@ const claudeHref = `https://claude.ai/new?q=${encodeURIComponent(agentPrompt)}`;
         <section class={section} id="how">
           <h2 class={h2}>How it works</h2>
           <p class={p}>
-            A sweep is four moments. The band covers the old view, your router commits the
-            navigation, the next view paints underneath, then the band reveals it. It waits for your
-            app instead of a timer, so the swap never lands on a half-drawn page.
+            A sweep uses the browser's View Transitions where available. The outgoing page snapshot is
+            clipped at the moving band front, and the next view is revealed behind the band as it
+            moves. A route gets 200ms to commit inside the snapshot; a slower one lets the snapshot go
+            so the old page stays live, and the band sweeps once the new view is on screen. The wait
+            times out after 8 seconds. Where View Transitions are unavailable, the adapter falls back
+            to opaque cover, hold and reveal.
           </p>
 
           <HowItWorks client:visible steps={steps} />
@@ -449,7 +452,10 @@ const claudeHref = `https://claude.ai/new?q=${encodeURIComponent(agentPrompt)}`;
           <p class={p}>
             A palette is a cosine fit: <code>color(t) = a + b·cos(2π·(c·t + d))</code>, each of{" "}
             <code>a</code>, <code>b</code>, <code>c</code>, <code>d</code> an RGB triplet. Roll one
-            with Shuffle, then copy the values.
+            with Shuffle, then copy the values. The default preset is <code>spectrum</code>. You can
+            also pass brand CSS colors, a list, or <code>var(--brand)</code>; custom properties are
+            read each sweep. <code>brandPalette</code> and <code>parseColor</code> are exported for
+            building one directly.
           </p>
 
           <CustomPaletteLab client:visible />

@@ -1,27 +1,34 @@
 // Shared vanilla runner for the Svelte, Vue and vanilla adapters.
 //
-// Navigation defaults to one plain sweep with the route commit at its
-// midpoint. `mode: "covered"` keeps the older cover → hold → reveal path for
-// routes that may take longer than the band.
+// Navigation defaults to the masked View Transition reveal: one band sweeps
+// across the screen while the old page is clipped away behind it. Browsers
+// without View Transitions, slow commits, and `mode: "covered"` use the
+// cover → hold → reveal path instead.
 
 import { createShader, resolvePalette } from "glimm";
-import type { ShaderController, SweepHandle, SweepOptions } from "glimm";
-import {
-  COMMIT_TIMEOUT_MS,
-  ensureCurtainHost,
-  playCoveredSweep,
-  viewTransitionSettled,
-  withTimeout,
-} from "./covered.js";
+import type { Direction, Palette, ShaderController, SweepHandle, SweepOptions } from "glimm";
+import { ensureCurtainHost, playCoveredSweep, viewTransitionSettled } from "./covered.js";
 import type { Curtain } from "./covered.js";
 import { interceptLinks } from "./intercept.js";
 import type { InterceptLinksOptions } from "./intercept.js";
-import { playRevealSweep } from "./reveal.js";
+import { playMaskedSweep } from "./masked.js";
 import { createCanvasSlots, setupKey } from "./setup-key.js";
 
 export type ReducedMotionMode = "instant" | "sweep";
 
 export type SweepMode = "covered" | "reveal";
+
+/** Options passed to a shader factory, matching glimm's `createShader`. */
+export type ShaderFactoryOptions = {
+  canvas: HTMLCanvasElement;
+  palette?: Palette;
+  bandTight?: number;
+  direction?: Direction;
+  origin?: [number, number];
+};
+
+/** A factory matching `createShader`'s signature. */
+export type ShaderFactory = (opts: ShaderFactoryOptions) => ShaderController | null;
 
 export type VanillaBaseSetup = {
   canvas: HTMLCanvasElement;
@@ -31,19 +38,23 @@ export type VanillaBaseSetup = {
   /**
    * Navigation timing.
    *
-   * `"reveal"` (default) plays one plain sweep. The route commits at the
-   * midpoint and the new page paints as the band leaves. No curtain, no
-   * second pass.
+   * `"reveal"` (default) plays one masked View Transition sweep: the band
+   * travels once while the old page is clipped away behind it and the new
+   * page is revealed in place. Slow commits skip the View Transition and
+   * play the band once over the new content; browsers without View
+   * Transitions fall back to the covered path.
    *
-   * `"covered"` plays cover → hold → reveal. The screen stays hidden while
-   * the route commits, then the band sweeps the new page in. Use it when a
-   * route can be slow enough that the old page would otherwise sit under a
-   * finished sweep.
+   * `"covered"` always plays cover → hold → reveal: the screen stays hidden
+   * while the route commits, then the band sweeps the new page in. Use it
+   * when a route can be slow enough that the old page would otherwise sit
+   * under a finished sweep.
    *
    * A vanilla multi-page navigation without a `navigate` callback always
    * covers, since there is no new document to reveal in the same sweep.
    */
   mode?: SweepMode;
+  /** Override the shader controller factory (for example `createMeshShader`). */
+  shaderFactory?: ShaderFactory;
   onController?: (ctrl: ShaderController) => void;
 };
 
@@ -105,12 +116,15 @@ export function createVanillaController(
   canvas: HTMLCanvasElement,
   defaults: SweepOptions,
   onController?: (ctrl: ShaderController) => void,
+  shaderFactory?: ShaderFactory,
 ): ShaderController | null {
-  const controller = createShader({
+  const factory = shaderFactory ?? createShader;
+  const controller = factory({
     canvas,
-    palette: defaults.palette ? resolvePalette(defaults.palette) : undefined,
+    palette: resolvePalette(defaults.palette),
     bandTight: defaults.bandTight,
     direction: defaults.direction,
+    origin: defaults.origin,
   });
   if (controller && onController) onController(controller);
   return controller;
@@ -139,6 +153,7 @@ export type RunSweepArgs = {
   curtain: Curtain | null;
   defaults: SweepOptions;
   reducedMotion: ReducedMotionMode;
+  forceCovered?: boolean;
   commit: (signal: AbortSignal) => void | Promise<void>;
   options?: SweepOptions;
 };
@@ -148,7 +163,7 @@ export type SweepBase = Omit<RunSweepArgs, "commit" | "options">;
 
 /**
  * Single place for merged options, instant fallback, interruption,
- * and covered vs plain sweep selection.
+ * and masked vs covered sweep selection.
  */
 export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
   const { state, controller, curtain, defaults, reducedMotion, commit, options } = args;
@@ -195,34 +210,43 @@ export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
     return null;
   }
   interruptActive(state);
-  if (!curtain) {
-    // A previous plain sweep may have been cancelled mid-band. Start fresh.
-    controller.setAlpha(0);
-    controller.setProgress(0);
-    // Reveal mode owns the clock: the band freezes at the midpoint until the
-    // commit has painted, so the new page never appears after the sweep.
-    const handle = playRevealSweep(
-      controller,
-      (signal) =>
-        withTimeout(
-          Promise.resolve().then(() => commit(signal)),
-          COMMIT_TIMEOUT_MS,
-          "content commit",
-        ),
-      merged,
-    ) as ActiveHandle;
+  const commitOnce = async (signal: AbortSignal) => {
+    await merged.onMidpoint?.();
+    await commit(signal);
+  };
+  const forceCovered = args.forceCovered === true;
+  const hasViewTransition =
+    typeof document !== "undefined" && typeof document.startViewTransition === "function";
+  if (!forceCovered && hasViewTransition && curtain) {
+    try {
+      const handle = playMaskedSweep(controller, curtain, commitOnce, {
+        ...merged,
+        onMidpoint: undefined,
+      }) as ActiveHandle;
+      trackHandle(state, handle);
+      return handle;
+    } catch (error) {
+      console.error("[glimm-adapters] masked sweep failed to start; falling back:", error);
+    }
+  }
+  if (curtain) {
+    const handle = playCoveredSweep(controller, curtain, commitOnce, merged) as ActiveHandle;
     trackHandle(state, handle);
     return handle;
   }
-  const handle = playCoveredSweep(
-    controller,
-    curtain,
-    async (signal) => {
-      await merged.onMidpoint?.();
-      await commit(signal);
-    },
-    merged,
-  ) as ActiveHandle;
+  // Defensive fallback: after setup the curtain host always exists whenever a
+  // controller exists, but a direct caller may pass no curtain. Temporarily
+  // host the canvas with its own curtain so the band paints above the curtain,
+  // then restore the original DOM so `curtain: null` callers are unaffected.
+  if (typeof document === "undefined") {
+    void commitOnce(new AbortController().signal);
+    return null;
+  }
+  const hosted = ensureCurtainHost(controller.canvas);
+  const handle = playCoveredSweep(controller, hosted.curtain, commitOnce, merged) as ActiveHandle;
+  void handle.done.finally(() => {
+    hosted.restore();
+  });
   trackHandle(state, handle);
   return handle;
 }
@@ -258,6 +282,7 @@ export type VanillaRuntime = {
   curtain: Curtain | null;
   defaults: SweepOptions;
   reducedMotion: ReducedMotionMode;
+  forceCovered: boolean;
   run: (commit: RunSweepArgs["commit"], options?: SweepOptions) => SweepHandle | null;
   destroy: () => void;
 };
@@ -272,21 +297,31 @@ export function createVanillaRuntime(
   reducedMotion: ReducedMotionMode,
   mode: SweepMode = "reveal",
   onController?: (ctrl: ShaderController) => void,
+  shaderFactory?: ShaderFactory,
 ): VanillaRuntime {
-  const controller = createVanillaController(canvas, defaults, onController);
+  const controller = createVanillaController(canvas, defaults, onController, shaderFactory);
   const hosted = ensureHost(canvas, controller);
   const state = createRunnerState();
-  // Reveal mode still needs the host for canvas positioning, but passes no
-  // curtain to the runner so it takes the single-sweep branch.
-  const curtain = mode === "reveal" ? null : (hosted?.curtain ?? null);
+  const curtain = hosted?.curtain ?? null;
+  const forceCovered = mode === "covered";
   return {
     controller,
     state,
     curtain,
     defaults,
     reducedMotion,
+    forceCovered,
     run: (commit, options) =>
-      runVanillaSweep({ state, controller, curtain, defaults, reducedMotion, commit, options }),
+      runVanillaSweep({
+        state,
+        controller,
+        curtain,
+        defaults,
+        reducedMotion,
+        forceCovered,
+        commit,
+        options,
+      }),
     destroy: () => {
       cancelActive(state);
       controller?.setAlpha(0);
@@ -313,8 +348,9 @@ export type VanillaSweepApi = {
   navigate: (href: string, options?: SweepOptions) => SweepHandle | null;
   /**
    * Run a sweep around any commit, not just navigation. In reveal mode the
-   * commit runs inside the single sweep. In covered mode it runs at the hold,
-   * so the reveal plays over the changed page.
+   * commit runs inside the masked View Transition update callback. In
+   * covered mode it runs at the hold, so the reveal plays over the changed
+   * page.
    */
   sweep: (
     commit: (signal: AbortSignal) => void | Promise<void>,
@@ -351,24 +387,26 @@ export function setupGlimmVanilla({
   reducedMotion = "instant",
   mode = "reveal",
   onController,
+  shaderFactory,
 }: VanillaSweepSetup): VanillaSweepApi {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return { navigate: () => null, sweep: () => null, destroy: () => {}, controller: null };
   }
 
-  const key = setupKey({ defaults, reducedMotion, navigate, extra: mode });
+  const key = setupKey({ defaults, reducedMotion, navigate, extra: [mode, shaderFactory] });
   const existing = vanillaSlots.get(canvas);
   if (existing) {
     if (existing.setupKey === key && canvas.isConnected) return existing.api;
     existing.api.destroy();
   }
 
-  const controller = createVanillaController(canvas, defaults, onController);
+  const controller = createVanillaController(canvas, defaults, onController, shaderFactory);
   const state = createRunnerState();
   const hosted = ensureHost(canvas, controller);
   const spa = typeof navigate === "function";
   // A full document navigation has no new page to reveal in the same sweep.
-  const curtain = mode === "reveal" && spa ? null : (hosted?.curtain ?? null);
+  const curtain = hosted?.curtain ?? null;
+  const forceCovered = mode === "covered" || !spa;
   const go: VanillaNavigate = navigate ?? ((href) => void window.location.assign(href));
 
   /**
@@ -396,6 +434,7 @@ export function setupGlimmVanilla({
       curtain,
       defaults,
       reducedMotion,
+      forceCovered,
       commit,
       options,
     });
@@ -414,7 +453,14 @@ export function setupGlimmVanilla({
   };
 
   const cleanup = interceptLinks(
-    sweepForIntercept({ state, controller, curtain, defaults, reducedMotion }),
+    sweepForIntercept({
+      state,
+      controller,
+      curtain,
+      defaults,
+      reducedMotion,
+      forceCovered,
+    }),
     rawNavigate,
     intercept,
   );

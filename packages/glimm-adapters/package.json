@@ -83,7 +83,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "glimm": "^0.3.1"
+    "glimm": "^0.5.0"
   },
   "devDependencies": {
     "@tanstack/react-router": "^1.170.46",

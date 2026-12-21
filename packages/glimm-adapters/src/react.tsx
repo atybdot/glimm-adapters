@@ -1,20 +1,49 @@
 // React adapter — works with ANY React router (Next, TanStack Start/Router,
-// Remix, Astro islands). Re-exports the provider and adds framework-neutral
-// helpers so per-framework entries stay thin.
+// Remix, Astro islands). Re-exports glimm 0.5.0's `glimm/react` surface and
+// adds framework-neutral click-interception helpers so per-framework entries
+// stay thin.
 
 import { useEffect } from "react";
-import { GlimmProvider, useGlimm } from "glimm/react";
-import type { SweepFn, SweepHandle, SweepOptions } from "glimm/react";
+import { useGlimm } from "glimm/react";
+import type { ColorString } from "glimm";
 import { interceptLinks } from "./intercept.js";
 import type { InterceptLinksOptions, NavigateFn } from "./intercept.js";
 
-export { GlimmProvider, useGlimm };
-export type { SweepFn, SweepHandle, SweepOptions };
+export {
+  GlimmProvider,
+  GlimmScope,
+  PALETTES,
+  EASINGS,
+  brandPalette,
+  supportsHtmlInCanvas,
+  usePageEffect,
+  getPageEffect,
+  setPageEffect,
+  useGlimm,
+} from "glimm/react";
+
+export type {
+  Direction,
+  EasingName,
+  GlimmDefaults,
+  GlimmScopeHandle,
+  GlimmScopeProps,
+  Palette,
+  PaletteInput,
+  PaletteName,
+  ScopePlayHandle,
+  ScopePlayOptions,
+  SweepFn,
+  SweepHandle,
+  SweepOptions,
+} from "glimm/react";
+
+// `glimm/react` uses `ColorString` in its public prop types but does not
+// re-export the alias itself; surface it here for adapter consumers.
+export type { ColorString } from "glimm";
+
 export { interceptLinks };
 export type { InterceptLinksOptions, NavigateFn };
-
-export { PALETTES, EASINGS } from "glimm/react";
-export type { Palette, PaletteName, Direction, EasingName, GlimmDefaults } from "glimm/react";
 
 /**
  * Generic hook variant of {@link interceptLinks}. Drop it once inside

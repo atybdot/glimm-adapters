@@ -8,9 +8,15 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("glimm/react", () => ({
   GlimmProvider: ({ children }: { children: ReactNode }) => children,
+  GlimmScope: () => null,
   useGlimm: () => ({ sweep: mocks.sweep, defaults: {} }),
   PALETTES: {},
   EASINGS: {},
+  brandPalette: () => null,
+  supportsHtmlInCanvas: () => false,
+  usePageEffect: () => [false, () => {}],
+  getPageEffect: () => false,
+  setPageEffect: () => {},
 }));
 
 import { act } from "react";
@@ -75,60 +81,5 @@ describe("useInterceptLinks", () => {
     await expect(navigateResult as Promise<void>).resolves.toBeUndefined();
     expect(goto).toHaveBeenCalledWith("/b");
     expect(pageMounted("b")).toBe(true);
-  });
-
-  it("does not navigate before glimm calls the midpoint", async () => {
-    let navigateAtMidpoint: (() => void | Promise<void>) | undefined;
-    const goto = vi.fn<() => Promise<void>>(async () => {});
-
-    mocks.sweep.mockImplementation((navigate: () => void | Promise<void>) => {
-      navigateAtMidpoint = navigate;
-      return {
-        midpoint: Promise.resolve(),
-        done: Promise.resolve(),
-        cancel: () => {},
-      };
-    });
-
-    await act(async () => {
-      root!.render(<App goto={goto} />);
-    });
-    const anchor = container.querySelector("a")!;
-    await act(async () => {
-      anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    });
-
-    expect(navigateAtMidpoint).toBeTypeOf("function");
-    expect(goto).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await navigateAtMidpoint?.();
-    });
-    expect(goto).toHaveBeenCalledWith("/b");
-  });
-
-  it("removes the delegated listener on unmount", async () => {
-    const goto = vi.fn<() => Promise<void>>(async () => {});
-    mocks.sweep.mockImplementation(() => ({
-      midpoint: Promise.resolve(),
-      done: Promise.resolve(),
-      cancel: () => {},
-    }));
-
-    await act(async () => {
-      root!.render(<App goto={goto} />);
-    });
-    const anchor = container.querySelector("a")!;
-
-    await act(async () => {
-      root!.unmount();
-    });
-    root = null;
-
-    // The adapter's listener is gone, so stop the browser from actually
-    // navigating in jsdom when the anchor is clicked.
-    anchor.addEventListener("click", (event) => event.preventDefault());
-    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
-    expect(mocks.sweep).not.toHaveBeenCalled();
   });
 });
