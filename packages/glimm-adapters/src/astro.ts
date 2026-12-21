@@ -152,6 +152,14 @@ function afterSwap(timeoutMs = COMMIT_TIMEOUT_MS): Promise<void> {
   });
 }
 
+const ROOT_TRANSITION_STYLE = `
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+`;
+
 /** The public API plus the internal re-host step used after a swap. */
 type SlotApi = AstroSweepApi & { rehost: () => void };
 
@@ -220,6 +228,18 @@ export function setupGlimmAstro({
   const state = createRunnerState();
   let activeBridge: AstroTransitionBridge | null = null;
 
+  // The adapter owns the transition. Astro's default root crossfade would run
+  // underneath a sweep and hide its first half, so cancel it even if the layout
+  // omits `transition:animate="none"`. Astro replaces <head> on every swap, so
+  // the style is re-appended from onSwap below.
+  const rootStyle = document.createElement("style");
+  rootStyle.dataset.glimmRoot = "";
+  rootStyle.textContent = ROOT_TRANSITION_STYLE;
+  const ensureRootStyle = () => {
+    if (!rootStyle.isConnected) document.head.append(rootStyle);
+  };
+  ensureRootStyle();
+
   // Curtain host: fixed overlay holding the WebGL canvas + opaque curtain
   // together, mirroring glimm/react's provider host. `ensureCurtainHost`
   // reuses the same host and curtain after a swap, so an in-flight masked or
@@ -237,8 +257,11 @@ export function setupGlimmAstro({
   };
   hostCanvas();
   // Astro removes the runtime host on swap (only the canvas itself is
-  // persisted). Re-host around the surviving canvas.
-  const onSwap = () => hostCanvas();
+  // persisted). Re-host around the surviving canvas and restore the head style.
+  const onSwap = () => {
+    hostCanvas();
+    ensureRootStyle();
+  };
   document.addEventListener("astro:after-swap", onSwap);
 
   /** Covered reveal path: wait for the swap and paint before showing the new page. */
@@ -414,12 +437,16 @@ export function setupGlimmAstro({
       controller?.setProgress(0);
       controller?.destroy();
       document.removeEventListener("astro:after-swap", onSwap);
+      rootStyle.remove();
       restoreCanvas?.();
       slots.delete(canvas, api);
       if (activeAstro?.api === api) activeAstro = null;
     },
     controller,
-    rehost: hostCanvas,
+    rehost: () => {
+      hostCanvas();
+      ensureRootStyle();
+    },
   };
   slots.set(canvas, { api, setupKey: key });
   activeAstro = { canvas, api };
