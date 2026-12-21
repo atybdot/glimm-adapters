@@ -4,6 +4,12 @@ All notable changes to `glimm-adapters` are documented here. Releases are cut
 with `scripts/publish.mjs`, which owns the version bump, this changelog file and
 the `release-*` tag.
 
+## 1.2.1 (2026-12-21) · Astro root crossfade fix
+
+### Fixed
+
+- Cancel Astro's default root crossfade inside `setupGlimmAstro` and restore the rule after Astro replaces `<head>`, so layouts that omit `transition:animate="none"` keep the sweep visible on the opaque fallback.
+
 ## 1.2.0 (2026-12-21) · Masked View Transition reveals and glimm 0.5.0
 
 ### Added
