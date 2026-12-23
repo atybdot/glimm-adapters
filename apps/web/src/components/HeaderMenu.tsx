@@ -7,9 +7,7 @@ import {
   ClaudeIcon,
   Copy01Icon,
   GithubIcon,
-  HistoryIcon,
   Moon02Icon,
-  MoreHorizontalIcon,
   SourceCodeIcon,
   Sun03Icon,
   VolumeHighIcon,
@@ -30,6 +28,8 @@ type Props = {
   mdHref?: string;
   chatGptHref?: string;
   claudeHref?: string;
+  /** On the changelog page the header link becomes the way home. */
+  isChangelog?: boolean;
 };
 
 const itemClass =
@@ -71,7 +71,13 @@ function SwitchRow({
  * The one menu in the header: copy/view the page as markdown, open it in a
  * model, the display switches, and the links out.
  */
-export default function HeaderMenu({ markdown, mdHref, chatGptHref, claudeHref }: Props) {
+export default function HeaderMenu({
+  markdown,
+  mdHref,
+  chatGptHref,
+  claudeHref,
+  isChangelog = false,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [dark, setDark] = useState(false);
@@ -178,7 +184,14 @@ export default function HeaderMenu({ markdown, mdHref, chatGptHref, claudeHref }
   };
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className="relative flex items-center gap-2">
+      <a
+        href={isChangelog ? "/" : "/changelog"}
+        className="inline-flex h-9 items-center px-2 text-[13px] font-medium text-muted no-underline outline-none transition-colors duration-150 ease-snap hover:text-ink focus-visible:text-ink"
+      >
+        {isChangelog ? "Home" : "Changelog"}
+      </a>
+
       <button
         type="button"
         id="app-menu-btn"
@@ -186,10 +199,9 @@ export default function HeaderMenu({ markdown, mdHref, chatGptHref, claudeHref }
         aria-expanded={open}
         aria-controls="app-menu-list"
         onClick={() => setMenu(!open)}
-        className="inline-flex h-9 items-center gap-1.5 rounded-control border border-line bg-surface px-2.5 text-[13px] font-medium text-body outline-none transition-[background-color,color,transform] duration-150 ease-snap hover:bg-recess hover:text-ink active:scale-[0.96] focus-visible:border-accent"
+        className="inline-flex h-9 items-center px-2 text-[13px] font-medium text-muted no-underline outline-none transition-colors duration-150 ease-snap hover:text-ink focus-visible:text-ink"
       >
-        <Glyph icon={MoreHorizontalIcon} size={17} />
-        <span>Menu</span>
+        Menu
       </button>
 
       <div
@@ -293,10 +305,6 @@ export default function HeaderMenu({ markdown, mdHref, chatGptHref, claudeHref }
         >
           <Glyph icon={GithubIcon} size={16} className="text-muted" />
           GitHub
-        </a>
-        <a href="/changelog" role="menuitem" className={itemClass}>
-          <Glyph icon={HistoryIcon} size={16} className="text-muted" />
-          Changelog
         </a>
       </div>
     </div>

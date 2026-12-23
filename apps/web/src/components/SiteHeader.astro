@@ -12,7 +12,14 @@ type Props = {
   class?: string;
 };
 
-const { markdown, mdHref, chatGptHref, claudeHref, class: className = "mb-16" } = Astro.props;
+const {
+  markdown,
+  mdHref,
+  chatGptHref,
+  claudeHref,
+  class: className = "mb-16",
+} = Astro.props;
+const isChangelog = Astro.url.pathname.replace(/\/+$/, "") === "/changelog";
 ---
 
 <header
@@ -26,5 +33,6 @@ const { markdown, mdHref, chatGptHref, claudeHref, class: className = "mb-16" } 
     mdHref={mdHref}
     chatGptHref={chatGptHref}
     claudeHref={claudeHref}
+    isChangelog={isChangelog}
   />
 </header>
