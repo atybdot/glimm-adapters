@@ -95,6 +95,7 @@ export function setupGlimm({
   intercept = {},
   reducedMotion = "instant",
   mode = "reveal",
+  commitTimeoutMs,
   onController,
   shaderFactory,
 }: SvelteSweepSetup): SvelteSweepApi {
@@ -108,7 +109,7 @@ export function setupGlimm({
     defaults,
     reducedMotion,
     navigate: goto,
-    extra: [mode, shaderFactory],
+    extra: [mode, shaderFactory, commitTimeoutMs],
   });
   const existing = slots.get(canvas);
   if (existing) {
@@ -123,6 +124,7 @@ export function setupGlimm({
     mode,
     onController,
     shaderFactory,
+    commitTimeoutMs,
   );
   const navigate = (href: string, options?: SweepOptions) => runtime.run(() => goto(href), options);
 

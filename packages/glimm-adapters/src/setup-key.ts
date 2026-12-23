@@ -26,6 +26,7 @@ export function refId(value: object): string {
 
 function stable(value: unknown): unknown {
   if (typeof value === "function") return refId(value);
+  if (typeof value === "number" && !Number.isFinite(value)) return `number:${String(value)}`;
   if (Array.isArray(value)) return value.map(stable);
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
