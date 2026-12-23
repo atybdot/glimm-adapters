@@ -1,6 +1,6 @@
 {
   "name": "glimm-adapters",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Router adapters for glimm WebGL sweep transitions: TanStack Router, React, SvelteKit, Vue, Nuxt, Astro, and vanilla JS.",
   "keywords": [
     "astro",
