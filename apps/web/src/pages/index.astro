@@ -190,10 +190,14 @@ const claudeHref = `https://claude.ai/new?q=${encodeURIComponent(agentPrompt)}`;
           <p class={p}>
             A sweep uses the browser's View Transitions where available. The outgoing page snapshot is
             clipped at the moving band front, and the next view is revealed behind the band as it
-            moves. A route gets 200ms to commit inside the snapshot; a slower one lets the snapshot go
-            so the old page stays live, and the band sweeps once the new view is on screen. The wait
-            times out after 8 seconds. Where View Transitions are unavailable, the adapter falls back
-            to opaque cover, hold and reveal.
+            moves. A route gets up to 8 seconds to commit inside the snapshot by default; set
+            <code>commitTimeoutMs</code> to change the window (200 ms minimum,
+            <code>Infinity</code> to wait indefinitely). If a route misses the window, the snapshot
+            is released so the old page stays live, and the band sweeps the new view if it settles
+            in time. A hung navigation is abandoned after the longer of 8 seconds and
+            <code>commitTimeoutMs</code>; the router call keeps running, and <code>Infinity</code>
+            waits until it settles. Where View Transitions are unavailable, the adapter falls back to
+            opaque cover, hold and reveal.
           </p>
 
           <HowItWorks client:visible steps={steps} />

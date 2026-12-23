@@ -276,6 +276,139 @@ describe("setupGlimmVanilla navigation timing", () => {
     }
   });
 
+  it("keeps the masked reveal when the commit takes 300 ms by default", async () => {
+    const vt = installFakeViewTransition();
+    const clip = stubClipAnimation();
+    const { canvas } = mountPages();
+    let attrsAtSweep = false;
+    const originalPlaySweep = fakeGlimm.playSweep;
+    const playSweep = vi.fn<(ctrl: ShaderController, opts?: SweepOptions) => SweepHandle>(
+      (ctrl, opts) => {
+        attrsAtSweep = document.documentElement.hasAttribute("data-glimm-transition");
+        return originalPlaySweep(ctrl, opts);
+      },
+    );
+    fakeGlimm.playSweep = playSweep as typeof fakeGlimm.playSweep;
+
+    const navigate = vi.fn<() => Promise<void>>(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+      renderPage("b");
+    });
+    const api = setupGlimmVanilla({ canvas, navigate });
+    try {
+      const handle = api.navigate("/b")!;
+      await handle.done;
+
+      expect(fakeGlimm.playSweep).toHaveBeenCalledTimes(1);
+      expect(clip.animate).toHaveBeenCalledTimes(1);
+      expect((clip.animate.mock.calls[0]![1] as KeyframeAnimationOptions).pseudoElement).toBe(
+        "::view-transition-old(root)",
+      );
+      expect(attrsAtSweep).toBe(true);
+      expect(pageMounted("b")).toBe(true);
+      expect(vt.skipCount).toBeGreaterThanOrEqual(1);
+      expect(curtainState()).toBe("idle");
+    } finally {
+      fakeGlimm.playSweep = originalPlaySweep;
+      api.destroy();
+      vt.restore();
+      clip.restore();
+    }
+  });
+
+  it("clamps commitTimeoutMs below 200 ms", async () => {
+    const vt = installFakeViewTransition();
+    const clip = stubClipAnimation();
+    const { canvas } = mountPages();
+    const navigate = vi.fn<() => Promise<void>>(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      renderPage("b");
+    });
+    const api = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: 50 });
+    try {
+      const handle = api.navigate("/b")!;
+      await handle.done;
+
+      expect(fakeGlimm.playSweep).toHaveBeenCalledTimes(1);
+      expect(clip.animate).toHaveBeenCalledTimes(1);
+      expect(pageMounted("b")).toBe(true);
+      expect(curtainState()).toBe("idle");
+    } finally {
+      api.destroy();
+      vt.restore();
+      clip.restore();
+    }
+  });
+
+  it("rebuilds the instance when commitTimeoutMs changes to or from Infinity", () => {
+    const { canvas } = mountPages();
+    const navigate = async () => {};
+    const first = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: 200 });
+    expect(setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: 200 })).toBe(first);
+
+    const infinite = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: Infinity });
+    expect(infinite).not.toBe(first);
+
+    const omitted = setupGlimmVanilla({ canvas, navigate });
+    expect(omitted).not.toBe(infinite);
+    omitted.destroy();
+  });
+
+  it("accepts Infinity to disable the commit timeout", async () => {
+    const vt = installFakeViewTransition();
+    const clip = stubClipAnimation();
+    const { canvas } = mountPages();
+    const navigate = vi.fn<() => Promise<void>>(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+      renderPage("b");
+    });
+    const api = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: Infinity });
+    try {
+      const handle = api.navigate("/b")!;
+      await handle.done;
+
+      expect(fakeGlimm.playSweep).toHaveBeenCalledTimes(1);
+      expect(clip.animate).toHaveBeenCalledTimes(1);
+      expect(pageMounted("b")).toBe(true);
+      expect(curtainState()).toBe("idle");
+    } finally {
+      api.destroy();
+      vt.restore();
+      clip.restore();
+    }
+  });
+
+  it("gives a hung navigation the 8-second floor before cancelling the sweep", async () => {
+    vi.useFakeTimers();
+    const vt = installFakeViewTransition();
+    const clip = stubClipAnimation();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { canvas } = mountPages();
+    const navigate = vi.fn<() => Promise<void>>(() => new Promise<void>(() => {}));
+    const api = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: 500 });
+    try {
+      const handle = api.navigate("/b")!;
+
+      await vi.advanceTimersByTimeAsync(500);
+      expect(document.documentElement.hasAttribute("data-glimm-transition")).toBe(false);
+      expect(fakeGlimm.playSweep).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(7500);
+      expect(warn).toHaveBeenCalledWith(
+        "[glimm-adapters] content commit timed out; skipping the sweep",
+      );
+      expect(fakeGlimm.playSweep).not.toHaveBeenCalled();
+      await handle.done;
+    } finally {
+      api.destroy();
+      vt.restore();
+      clip.restore();
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not rewind the clip when playSweep resets progress to 0 after finishing", async () => {
     const vt = installFakeViewTransition();
     const clip = stubClipAnimation();
@@ -343,10 +476,10 @@ describe("setupGlimmVanilla navigation timing", () => {
       setProgress(value);
     });
 
-    const api = setupGlimmVanilla({ canvas, navigate });
+    const api = setupGlimmVanilla({ canvas, navigate, commitTimeoutMs: 200 });
     try {
       const handle = api.navigate("/b")!;
-      // Wait past FREEZE_MS (200ms) while the commit is still pending.
+      // Wait past the configured 200ms window while the commit is still pending.
       await new Promise((resolve) => setTimeout(resolve, 230));
 
       expect(vt.startViewTransition).toHaveBeenCalledTimes(1);

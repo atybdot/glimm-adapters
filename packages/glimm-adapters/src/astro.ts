@@ -16,8 +16,9 @@
 // - `mode: "covered"` always uses the opaque cover -> hold -> reveal curtain.
 // - Without `document.startViewTransition`, reveal mode falls back to covered.
 // - Multi-page navigation (no `navigate` callback) always covers.
-// - A slow fetch (over 200 ms) cancels the late transition and plays a plain
-//   band sweep after the new page has painted.
+// - A fetch slower than `commitTimeoutMs` (8 s by default) releases the late
+//   transition early and plays a plain band sweep after the new page has
+//   painted.
 //
 // Requires Astro View Transitions (`<ClientRouter />` in the layout) and
 // `navigate` from `astro:transitions/client` so the swap happens without
@@ -36,17 +37,13 @@ import type {
 } from "glimm";
 import { interceptLinks, defaultShouldIntercept } from "./intercept.js";
 import type { InterceptLinksOptions } from "./intercept.js";
-import {
-  COMMIT_TIMEOUT_MS,
-  ensureCurtainHost,
-  nextPaint,
-  viewTransitionSettled,
-} from "./covered.js";
+import { ensureCurtainHost, nextPaint, viewTransitionSettled } from "./covered.js";
 import type { Curtain } from "./covered.js";
 import { createAstroTransition } from "./astro-masked.js";
 import type { AstroTransitionBridge } from "./astro-masked.js";
 import { playMaskedSweep } from "./masked.js";
 import { createCanvasSlots, setupKey } from "./setup-key.js";
+import { COMMIT_TIMEOUT_MS } from "./timing.js";
 import {
   createRunnerState,
   createVanillaController,
@@ -90,9 +87,9 @@ export type AstroSweepSetup = VanillaBaseSetup & {
    * `"reveal"` (default) uses glimm's masked sweep: the incoming page is
    * revealed through the View Transition snapshots behind the moving WebGL
    * band while the outgoing page is clipped away along the band front. If the
-   * browser has no View Transition API, or the route is slower than the
-   * 200 ms snapshot window, it falls back to a plain band after the page swaps
-   * (or the opaque curtain when the API is absent).
+   * browser has no View Transition API, or the route misses the commit window
+   * (`commitTimeoutMs`, 8 s by default), it falls back to a plain band after
+   * the page swaps (or the opaque curtain when the API is absent).
    *
    * `"covered"` is the two-pass cover -> hold -> reveal: the screen is hidden
    * while the route commits, then the band sweeps the new page in. Use it when
@@ -198,6 +195,7 @@ export function setupGlimmAstro({
   intercept = {},
   reducedMotion = "instant",
   mode = "reveal",
+  commitTimeoutMs,
   onController,
   shaderFactory,
 }: AstroSweepSetup): AstroSweepApi {
@@ -212,7 +210,12 @@ export function setupGlimmAstro({
   // The persisted canvas (transition:persist) keeps its setup across swaps.
   // Dedupe so we never double-bind the interceptor or double-host the canvas.
   // If setup config changed, tear down the old slot and rebuild.
-  const key = setupKey({ defaults, reducedMotion, navigate, extra: [mode, shaderFactory] });
+  const key = setupKey({
+    defaults,
+    reducedMotion,
+    navigate,
+    extra: [mode, shaderFactory, commitTimeoutMs],
+  });
   const existing = slots.get(canvas);
   if (existing) {
     if (existing.setupKey === key && canvas.isConnected) {
@@ -305,6 +308,7 @@ export function setupGlimmAstro({
       curtain,
       defaults,
       reducedMotion,
+      commitTimeoutMs,
       commit,
       options,
       // Covered mode, missing View Transition API and MPA all use the opaque
@@ -327,6 +331,7 @@ export function setupGlimmAstro({
         curtain,
         defaults,
         reducedMotion,
+        commitTimeoutMs,
         commit,
         options,
         forceCovered: true,
@@ -358,6 +363,7 @@ export function setupGlimmAstro({
       maskedCommit,
       { ...merged, onMidpoint: undefined },
       bridge.startTransition,
+      commitTimeoutMs,
     ) as ActiveHandle;
     trackHandle(state, handle);
     void handle.done.finally(() => {
@@ -387,6 +393,7 @@ export function setupGlimmAstro({
       curtain,
       defaults,
       reducedMotion,
+      commitTimeoutMs,
       commit,
       options,
       // Plain masked sweep when reveal + View Transition API exist; covered

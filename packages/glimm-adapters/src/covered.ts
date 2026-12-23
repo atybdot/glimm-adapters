@@ -14,23 +14,18 @@
 //              commit AND two animation frames so the new page has painted,
 //   3. reveal — sweep 0 → 1 again, now over the *new* page (band wipes out).
 //
-// If the commit takes longer than `HOLD_MS` the curtain drops early so the
-// user sees the old page instead of a frozen cover; the reveal then plays as
-// a plain band over the new page once the commit lands.
+// If the commit takes longer than the commit window the curtain drops early so
+// the user sees the old page instead of a frozen cover; the reveal then plays
+// as a plain band over the new page once the commit lands.
 //
 // The curtain is a plain absolutely-positioned div painted with the host's
 // background color, so no View Transition API is required.
 
 import { playSweep, travelFrame, travelVector } from "glimm";
 import type { Direction, ShaderController, SweepHandle, SweepOptions } from "glimm";
+import { resolveCommitWindow, resolveLateCommitBudget } from "./timing.js";
 
 export type CommitFn = (signal: AbortSignal) => void | Promise<void>;
-
-/** Both the covered sweep and the plain fallback use the same budget. */
-export const COMMIT_TIMEOUT_MS = 8000;
-
-/** How long the opaque curtain stays up while waiting for the commit. */
-export const HOLD_MS = 200;
 
 /** Covered sweep handle: SweepHandle plus curtain-preserving interrupt. */
 export type CoveredSweepHandle = SweepHandle & {
@@ -371,7 +366,9 @@ export function playCoveredSweep(
   curtain: Curtain,
   commit: CommitFn,
   opts: SweepOptions = {},
+  commitTimeoutMs?: number,
 ): CoveredSweepHandle {
+  const holdMs = resolveCommitWindow(commitTimeoutMs);
   const abort = new AbortController();
   let active: SweepHandle | undefined;
   let cancelled = false;
@@ -433,25 +430,32 @@ export function playCoveredSweep(
         let timer: ReturnType<typeof setTimeout> | undefined;
         let holdTimer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const deadline = new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-              console.warn("[glimm-adapters] content commit timed out; releasing the curtain");
-              abort.abort();
-              resolve();
-            }, COMMIT_TIMEOUT_MS);
-          });
           const work = waitForWork(commit(abort.signal), abort.signal);
-          const inTime = await Promise.race([
-            work.then(() => true),
-            new Promise<boolean>((resolve) => {
-              holdTimer = setTimeout(() => resolve(false), HOLD_MS);
-            }),
-          ]);
+          const holdWait = new Promise<boolean>((resolve) => {
+            if (holdMs === Infinity) return;
+            holdTimer = setTimeout(() => resolve(false), holdMs);
+          });
+          const inTime = await Promise.race([work.then(() => true), holdWait]);
           if (!inTime && !cancelled) {
             late = true;
             curtain.hide();
+            const lateBudget = resolveLateCommitBudget(holdMs);
+            if (lateBudget === Infinity) {
+              await work;
+            } else if (lateBudget > 0) {
+              const deadline = new Promise<void>((resolve) => {
+                timer = setTimeout(() => {
+                  console.warn("[glimm-adapters] content commit timed out; releasing the curtain");
+                  abort.abort();
+                  resolve();
+                }, lateBudget);
+              });
+              await Promise.race([work, deadline]);
+            } else {
+              console.warn("[glimm-adapters] content commit timed out; releasing the curtain");
+              abort.abort();
+            }
           }
-          await Promise.race([work, deadline]);
         } catch (error) {
           console.error("[glimm-adapters] content commit failed:", error);
         } finally {

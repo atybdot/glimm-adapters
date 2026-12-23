@@ -49,8 +49,10 @@ Builds use `/example/<framework>/` as their base, matching the docs site. Previe
 - Compare the adapter apps with React and TanStack. The DOM adapters use the same masked reveal
   where View Transitions are available: the outgoing view is clipped at the moving band front and
   the incoming view is revealed behind it. Where View Transitions are unavailable, or with
-  `mode: "covered"`, they use cover → hold → reveal; a slow commit releases the cover after 200ms so
-  the old page stays live.
+  `mode: "covered"`, they use cover → hold → reveal; a slow commit releases the cover after
+  `commitTimeoutMs` (8 seconds by default, 200 ms minimum, `Infinity` to wait indefinitely) so the
+  old page stays live. A hung navigation is abandoned after the longer of 8 seconds and
+  `commitTimeoutMs`; the router call keeps running.
 - Open DevTools and look for duplicate canvases or a growing number of click listeners after a few
   navigations.
 

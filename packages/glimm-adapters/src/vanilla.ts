@@ -53,6 +53,13 @@ export type VanillaBaseSetup = {
    * covers, since there is no new document to reveal in the same sweep.
    */
   mode?: SweepMode;
+  /**
+   * How long a navigation commit may take before the masked snapshot is
+   * released or the opaque curtain drops. Defaults to 8000 ms. Values below
+   * 200 ms clamp to 200 ms. A hung navigation is abandoned after the longer
+   * of 8 seconds and this value. Pass Infinity to wait indefinitely.
+   */
+  commitTimeoutMs?: number;
   /** Override the shader controller factory (for example `createMeshShader`). */
   shaderFactory?: ShaderFactory;
   onController?: (ctrl: ShaderController) => void;
@@ -154,6 +161,7 @@ export type RunSweepArgs = {
   defaults: SweepOptions;
   reducedMotion: ReducedMotionMode;
   forceCovered?: boolean;
+  commitTimeoutMs?: number;
   commit: (signal: AbortSignal) => void | Promise<void>;
   options?: SweepOptions;
 };
@@ -166,7 +174,8 @@ export type SweepBase = Omit<RunSweepArgs, "commit" | "options">;
  * and masked vs covered sweep selection.
  */
 export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
-  const { state, controller, curtain, defaults, reducedMotion, commit, options } = args;
+  const { state, controller, curtain, defaults, reducedMotion, commitTimeoutMs, commit, options } =
+    args;
   const merged: SweepOptions = { ...defaults, ...options };
   if (shouldUseInstant(reducedMotion, controller) || !controller) {
     // The instant path must still honour caller callbacks, and a rejected
@@ -219,10 +228,17 @@ export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
     typeof document !== "undefined" && typeof document.startViewTransition === "function";
   if (!forceCovered && hasViewTransition && curtain) {
     try {
-      const handle = playMaskedSweep(controller, curtain, commitOnce, {
-        ...merged,
-        onMidpoint: undefined,
-      }) as ActiveHandle;
+      const handle = playMaskedSweep(
+        controller,
+        curtain,
+        commitOnce,
+        {
+          ...merged,
+          onMidpoint: undefined,
+        },
+        undefined,
+        commitTimeoutMs,
+      ) as ActiveHandle;
       trackHandle(state, handle);
       return handle;
     } catch (error) {
@@ -230,7 +246,13 @@ export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
     }
   }
   if (curtain) {
-    const handle = playCoveredSweep(controller, curtain, commitOnce, merged) as ActiveHandle;
+    const handle = playCoveredSweep(
+      controller,
+      curtain,
+      commitOnce,
+      merged,
+      commitTimeoutMs,
+    ) as ActiveHandle;
     trackHandle(state, handle);
     return handle;
   }
@@ -243,7 +265,13 @@ export function runVanillaSweep(args: RunSweepArgs): SweepHandle | null {
     return null;
   }
   const hosted = ensureCurtainHost(controller.canvas);
-  const handle = playCoveredSweep(controller, hosted.curtain, commitOnce, merged) as ActiveHandle;
+  const handle = playCoveredSweep(
+    controller,
+    hosted.curtain,
+    commitOnce,
+    merged,
+    commitTimeoutMs,
+  ) as ActiveHandle;
   void handle.done.finally(() => {
     hosted.restore();
   });
@@ -283,6 +311,7 @@ export type VanillaRuntime = {
   defaults: SweepOptions;
   reducedMotion: ReducedMotionMode;
   forceCovered: boolean;
+  commitTimeoutMs?: number;
   run: (commit: RunSweepArgs["commit"], options?: SweepOptions) => SweepHandle | null;
   destroy: () => void;
 };
@@ -298,6 +327,7 @@ export function createVanillaRuntime(
   mode: SweepMode = "reveal",
   onController?: (ctrl: ShaderController) => void,
   shaderFactory?: ShaderFactory,
+  commitTimeoutMs?: number,
 ): VanillaRuntime {
   const controller = createVanillaController(canvas, defaults, onController, shaderFactory);
   const hosted = ensureHost(canvas, controller);
@@ -311,6 +341,7 @@ export function createVanillaRuntime(
     defaults,
     reducedMotion,
     forceCovered,
+    commitTimeoutMs,
     run: (commit, options) =>
       runVanillaSweep({
         state,
@@ -319,6 +350,7 @@ export function createVanillaRuntime(
         defaults,
         reducedMotion,
         forceCovered,
+        commitTimeoutMs,
         commit,
         options,
       }),
@@ -386,6 +418,7 @@ export function setupGlimmVanilla({
   intercept = {},
   reducedMotion = "instant",
   mode = "reveal",
+  commitTimeoutMs,
   onController,
   shaderFactory,
 }: VanillaSweepSetup): VanillaSweepApi {
@@ -393,7 +426,12 @@ export function setupGlimmVanilla({
     return { navigate: () => null, sweep: () => null, destroy: () => {}, controller: null };
   }
 
-  const key = setupKey({ defaults, reducedMotion, navigate, extra: [mode, shaderFactory] });
+  const key = setupKey({
+    defaults,
+    reducedMotion,
+    navigate,
+    extra: [mode, shaderFactory, commitTimeoutMs],
+  });
   const existing = vanillaSlots.get(canvas);
   if (existing) {
     if (existing.setupKey === key && canvas.isConnected) return existing.api;
@@ -435,6 +473,7 @@ export function setupGlimmVanilla({
       defaults,
       reducedMotion,
       forceCovered,
+      commitTimeoutMs,
       commit,
       options,
     });
@@ -460,6 +499,7 @@ export function setupGlimmVanilla({
       defaults,
       reducedMotion,
       forceCovered,
+      commitTimeoutMs,
     }),
     rawNavigate,
     intercept,

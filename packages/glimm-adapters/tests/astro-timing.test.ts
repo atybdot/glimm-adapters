@@ -335,7 +335,7 @@ describe("setupGlimmAstro navigation timing", () => {
       await transition.updateCallbackDone;
     });
 
-    const api = setupGlimmAstro({ canvas, navigate });
+    const api = setupGlimmAstro({ canvas, navigate, commitTimeoutMs: 200 });
     const handle = api.navigate("/b");
     expect(handle).not.toBeNull();
 
@@ -352,6 +352,56 @@ describe("setupGlimmAstro navigation timing", () => {
     expect(document.documentElement.hasAttribute("data-glimm-transition")).toBe(false);
     expect(maskStyle()).toBeUndefined();
     expect(curtainState()).toBe("idle");
+    api.destroy();
+  });
+
+  it("keeps the masked View Transition when navigate resolves after 300 ms", async () => {
+    const { canvas } = mountPages();
+    const vt = installViewTransition();
+    restoreViewTransition = vt.restore;
+
+    let attrsAtSweep = false;
+    const realPlaySweep = fakeGlimm.playSweep;
+    const playSweepSpy = vi.fn<
+      (...args: Parameters<typeof realPlaySweep>) => ReturnType<typeof realPlaySweep>
+    >((...args) => {
+      attrsAtSweep = document.documentElement.hasAttribute("data-glimm-transition");
+      return realPlaySweep(...args);
+    });
+    fakeGlimm.playSweep = playSweepSpy as typeof fakeGlimm.playSweep;
+
+    const navigate = vi.fn<() => Promise<void>>(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+      const transition = (
+        document as Document & {
+          startViewTransition: (update: () => Promise<void>) => {
+            updateCallbackDone: Promise<void>;
+          };
+        }
+      ).startViewTransition(async () => {
+        renderPage("b");
+        document.dispatchEvent(new Event("astro:after-swap"));
+      });
+      await transition.updateCallbackDone;
+    });
+
+    const api = setupGlimmAstro({ canvas, navigate });
+    const handle = api.navigate("/b");
+    expect(handle).not.toBeNull();
+
+    await handle!.done;
+
+    expect(vt.startViewTransition).toHaveBeenCalledTimes(1);
+    const clipCall = vt.animate.mock.calls.find(
+      ([, options]) => options?.pseudoElement === "::view-transition-old(root)",
+    );
+    expect(clipCall).toBeDefined();
+    expect(JSON.stringify(clipCall?.[0])).toContain("clipPath");
+    expect(playSweepSpy).toHaveBeenCalledTimes(1);
+    expect(attrsAtSweep).toBe(true);
+    expect(pageMounted("b")).toBe(true);
+    expect(document.documentElement.hasAttribute("data-glimm-transition")).toBe(false);
+    expect(maskStyle()).toBeUndefined();
     api.destroy();
   });
 
@@ -379,7 +429,7 @@ describe("setupGlimmAstro navigation timing", () => {
       await transition.updateCallbackDone;
     });
 
-    const api = setupGlimmAstro({ canvas, navigate });
+    const api = setupGlimmAstro({ canvas, navigate, commitTimeoutMs: 200 });
     try {
       const handle = api.navigate("/b")!;
       await handle.done;

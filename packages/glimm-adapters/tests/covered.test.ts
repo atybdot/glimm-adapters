@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { playCoveredSweep, createCurtain } from "../src/covered.js";
+import {
+  resolveCommitDeadline,
+  resolveCommitWindow,
+  resolveLateCommitBudget,
+} from "../src/timing.js";
 import type { Direction, ShaderController } from "glimm";
 
 type MockController = ShaderController & {
@@ -70,6 +75,24 @@ function stubRaf() {
 }
 
 describe("playCoveredSweep", () => {
+  it("resolves commitTimeoutMs with a 200ms floor and Infinity support", () => {
+    expect(resolveCommitWindow()).toBe(8000);
+    expect(resolveCommitWindow(Number.NaN)).toBe(8000);
+    expect(resolveCommitWindow(50)).toBe(200);
+    expect(resolveCommitWindow(-50)).toBe(200);
+    expect(resolveCommitWindow(500)).toBe(500);
+    expect(resolveCommitWindow(20000)).toBe(20000);
+    expect(resolveCommitWindow(Infinity)).toBe(Infinity);
+
+    expect(resolveCommitDeadline(500)).toBe(8000);
+    expect(resolveCommitDeadline(20000)).toBe(20000);
+    expect(resolveCommitDeadline(Infinity)).toBe(Infinity);
+    expect(resolveLateCommitBudget(500)).toBe(7500);
+    expect(resolveLateCommitBudget(8000)).toBe(0);
+    expect(resolveLateCommitBudget(20000)).toBe(0);
+    expect(resolveLateCommitBudget(Infinity)).toBe(Infinity);
+  });
+
   it("covers, holds for commit+paint, then reveals over the new page", async () => {
     document.body.innerHTML = `<div id="host" style="position:relative"></div>`;
     const host = document.querySelector("#host") as HTMLElement;
@@ -115,7 +138,7 @@ describe("playCoveredSweep", () => {
     curtain.destroy();
   });
 
-  it("drops the curtain after HOLD_MS when the commit is slow and skips it on reveal", async () => {
+  it("drops the curtain after commitTimeoutMs when the commit is slow and skips it on reveal", async () => {
     document.body.innerHTML = `<div id="host-late" style="position:relative"></div>`;
     const host = document.querySelector("#host-late") as HTMLElement;
     const curtain = createCurtain(host);
@@ -143,12 +166,12 @@ describe("playCoveredSweep", () => {
       });
     });
 
-    const handle = playCoveredSweep(ctrl, curtain, commit, { sweepMs: 20 });
+    const handle = playCoveredSweep(ctrl, curtain, commit, { sweepMs: 20 }, 200);
     await commitStarted;
     expect(curtain.element.dataset.glimmCurtain).toBe("hold");
     expect(ctrl.getAlpha()).toBe(0);
 
-    // HOLD_MS is 200ms: the curtain drops before the commit resolves.
+    // commitTimeoutMs is 200ms: the curtain drops before the commit resolves.
     await new Promise((resolve) => setTimeout(resolve, 230));
     expect(curtain.element.dataset.glimmCurtain).toBe("idle");
 
@@ -160,6 +183,36 @@ describe("playCoveredSweep", () => {
     expect(states).not.toContain("reveal");
     expect(states).toEqual(["cover", "hold", "idle"]);
     expect(commit).toHaveBeenCalledTimes(1);
+    expect(curtain.element.dataset.glimmCurtain).toBe("idle");
+    raf.mockRestore();
+    curtain.destroy();
+  });
+
+  it("keeps the curtain up past 200ms by default", async () => {
+    document.body.innerHTML = `<div id="host-late-default" style="position:relative"></div>`;
+    const host = document.querySelector("#host-late-default") as HTMLElement;
+    const curtain = createCurtain(host);
+    const ctrl = mockController();
+    const raf = stubRaf();
+    let startCommit!: () => void;
+    let resolveCommit!: () => void;
+    const commitStarted = new Promise<void>((resolve) => {
+      startCommit = resolve;
+    });
+    const commit = vi.fn<() => Promise<void>>(() => {
+      startCommit();
+      return new Promise<void>((resolve) => {
+        resolveCommit = resolve;
+      });
+    });
+
+    const handle = playCoveredSweep(ctrl, curtain, commit, { sweepMs: 20 });
+    await commitStarted;
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    expect(curtain.element.dataset.glimmCurtain).toBe("hold");
+
+    resolveCommit();
+    await handle.done;
     expect(curtain.element.dataset.glimmCurtain).toBe("idle");
     raf.mockRestore();
     curtain.destroy();

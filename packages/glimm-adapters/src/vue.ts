@@ -86,6 +86,7 @@ export function setupGlimmVue({
   intercept = {},
   reducedMotion = "instant",
   mode = "reveal",
+  commitTimeoutMs,
   onController,
   shaderFactory,
 }: VueSweepSetup): VueSweepApi {
@@ -100,7 +101,7 @@ export function setupGlimmVue({
     defaults,
     reducedMotion,
     navigate: router,
-    extra: [mode, shaderFactory],
+    extra: [mode, shaderFactory, commitTimeoutMs],
   });
   const existing = slots.get(canvas);
   if (existing) {
@@ -115,6 +116,7 @@ export function setupGlimmVue({
     mode,
     onController,
     shaderFactory,
+    commitTimeoutMs,
   );
 
   const cleanup = interceptLinks(

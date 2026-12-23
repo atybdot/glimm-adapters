@@ -341,8 +341,9 @@ class Session {
         this.failReady(new Error("Astro navigation did not start a view transition"));
       } else {
         // The masked update callback returned before Astro created its
-        // transition (the >200 ms late path). Let glimm finish immediately and
-        // mark the transition skipped; capture() will apply it when it arrives.
+        // transition (the missed commit window late path). Let glimm finish
+        // immediately and mark the transition skipped; capture() will apply it
+        // when it arrives.
         this.settleReady();
       }
       return;

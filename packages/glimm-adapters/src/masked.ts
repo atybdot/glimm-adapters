@@ -5,15 +5,16 @@
 // away behind it via `::view-transition-old(root)`. That is the default SPA
 // reveal when the browser supports `document.startViewTransition`.
 //
-// If the commit is slower than `FREEZE_MS`, the transition is skipped and the
-// band waits for the commit, then plays once over the new content. If the View
-// Transition API is unavailable or rejects, this falls back to the covered
-// sweep.
+// If the commit is slower than the commit window (`commitTimeoutMs`, 8s by
+// default), the transition is skipped and the band waits for the commit, then
+// plays once over the new content. If the View Transition API is unavailable
+// or rejects, this falls back to the covered sweep.
 
 import { playSweep, travelFrame, travelVector } from "glimm";
 import type { Direction, ShaderController, SweepHandle, SweepOptions } from "glimm";
-import { COMMIT_TIMEOUT_MS, nextPaint, playCoveredSweep, waitForWork } from "./covered.js";
+import { nextPaint, playCoveredSweep, waitForWork } from "./covered.js";
 import type { CommitFn, CoveredSweepHandle, Curtain } from "./covered.js";
+import { resolveCommitWindow, resolveLateCommitBudget } from "./timing.js";
 
 /** Minimal ViewTransition surface used by the masked sweep. */
 export type MaskedTransition = {
@@ -38,8 +39,6 @@ type TravelShape = {
 let activeCancel: (() => void) | undefined;
 let maskActive = false;
 let activeStyle: HTMLStyleElement | null = null;
-/** How long a commit may take before the View Transition is skipped. */
-export const FREEZE_MS = 200;
 const INPUT = ["pointerdown", "wheel", "keydown"] as const;
 
 const MASK_STYLE = `
@@ -135,7 +134,9 @@ export function playMaskedSweep(
   commit: CommitFn,
   opts: SweepOptions = {},
   startTransition: StartTransition = defaultStartTransition,
+  commitTimeoutMs?: number,
 ): CoveredSweepHandle {
+  const freezeMs = resolveCommitWindow(commitTimeoutMs);
   activeCancel?.();
   const abort = new AbortController();
   const root = document.documentElement;
@@ -256,13 +257,18 @@ export function playMaskedSweep(
       transition = startTransition(async () => {
         if (cancelled) return;
         const work = waitForWork(commitOnce(abort.signal), abort.signal);
-        const inTime = await Promise.race([
-          work.then(() => true),
-          new Promise<boolean>((resolve) => {
-            timer = setTimeout(() => resolve(false), FREEZE_MS);
-          }),
-        ]);
-        clearTimeout(timer);
+        let inTime = true;
+        if (freezeMs !== Infinity) {
+          inTime = await Promise.race([
+            work.then(() => true),
+            new Promise<boolean>((resolve) => {
+              timer = setTimeout(() => resolve(false), freezeMs);
+            }),
+          ]);
+          clearTimeout(timer);
+        } else {
+          await work;
+        }
         if (!inTime) {
           late = work;
           work.catch(() => {});
@@ -276,7 +282,7 @@ export function playMaskedSweep(
       transition?.skipTransition();
       if (cancelled) return;
       cleanup();
-      animation = playCoveredSweep(ctrl, curtain, commitOnce, opts);
+      animation = playCoveredSweep(ctrl, curtain, commitOnce, opts, commitTimeoutMs);
       void animation.midpoint.then(resolveMidpoint);
       await animation.done;
       return;
@@ -286,19 +292,24 @@ export function playMaskedSweep(
       transition.skipTransition();
       cleanup();
       activeCancel = cancel;
-      try {
-        await Promise.race([
-          late,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-              console.warn("[glimm-adapters] content commit timed out; skipping the sweep");
-              cancel();
-              resolve();
-            }, COMMIT_TIMEOUT_MS);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
+      const lateBudget = resolveLateCommitBudget(freezeMs);
+      if (lateBudget === Infinity) {
+        await late;
+      } else {
+        try {
+          await Promise.race([
+            late,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(() => {
+                console.warn("[glimm-adapters] content commit timed out; skipping the sweep");
+                cancel();
+                resolve();
+              }, lateBudget);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
       if (cancelled) return;
       await nextPaint(abort.signal);
